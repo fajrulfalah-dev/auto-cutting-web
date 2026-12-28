@@ -45,4 +45,9 @@ Excel daily asli dihapus 30 hari setelah bulan berakhir. Jumlah harinya diatur l
 
 ## Memperbarui
 Ganti folder `app` dengan yang baru dan jalankan ulang. Jangan hapus folder `data`.
-Aturan pembacaan ada di `app/mesin.py`, halaman web dan penyimpanan ada di `app/server.py` dan `app/static`.
+Kode ada di `app/auto_cutting` (pembaca file, report, proses, dan API), tampilan di `app/static`, dan titik masuknya `app/server.py`.
+
+## Untuk pengembang
+Pasang alatnya sekali dengan `python -m pip install -r requirements-dev.txt`, lalu jalankan dari folder ini:
+- `python -m pytest` untuk tes. Tes memakai file tiruan dan folder sementara, tidak menyentuh folder `data`.
+- `python -m black app tests` dan `python -m ruff check app tests` untuk merapikan dan memeriksa kode.

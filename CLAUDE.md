@@ -1,0 +1,86 @@
+# Auto Cutting (web)
+
+Aplikasi web internal untuk mengisi report bulanan rasio auto cutting pabrik sepatu. Python 3.10+, Flask + waitress, tanpa database (simpanan berupa file JSON dan Excel). Panduan pemasangan dan pemakaian ada di `BACA_DULU.md`.
+
+## Larangan baca
+
+Jangan baca folder `data/` dan file `pengaturan.env` di root proyek (dari `app/`: `../data` dan `../pengaturan.env`). Isinya data pabrik, PFC rahasia, dan password. Untuk melihat daftar pengaturan, baca `pengaturan.contoh.env`.
+
+Menjalankan `app/server.py` membaca `pengaturan.env` dan membuka folder data. Meng-import paket `auto_cutting` tidak menyentuh keduanya. Untuk mencoba aplikasi, pakai `buat_aplikasi(Konfigurasi(data_dir=<folder sementara>, password=...))` seperti di `tests/conftest.py`.
+
+## Aturan bisnis
+
+- **Mesin:** OKC = Comelz, EMMA, GBOS, Winwings. Prioritas Actual: OKC, lalu Laser, sisanya Manual.
+- **Tanda x:** pernah jalan sekali di mesin itu = x, berapa pun qty-nya.
+- **Daily:** Gedung A, C, D, E, H, formatnya beda-beda. Gedung E Comelz tanpa qty, jadi tercantum = jalan. Sheet tersembunyi = tidak jalan.
+- **Dev** model baru diambil dari PFC, setelah itu tetap. **IE** tidak diubah.
+- **WIDE dan EXTRA WIDE** adalah model terpisah, jangan digabung dengan model reguler.
+- **Report asli tidak boleh ditimpa.** Format dan grafiknya harus tetap utuh di report hasil.
+- **Tampilan berbahasa Indonesia, tanpa CDN**, karena server bisa tanpa internet. Semua aset harus ada di `app/static/`.
+
+## Struktur
+
+- `app/server.py`: titik masuk (konfigurasi, log, waitress). Semua cara menjalankan memanggil file ini, jadi jangan dipindah.
+- `app/auto_cutting/`: paket utama. Selain `web/`, tidak ada yang bergantung pada Flask.
+  - `aturan.py`: gedung, mesin OKC, padanan nama bawaan.
+  - `nama.py`: normalisasi dan pencocokan nama model dan komponen.
+  - `pembaca/`: baca LPD, PFC, daily, padanan. `berkas.py` mengenali jenis file.
+  - `report/`: `lembar_xml.py` (edit XML), `bulanan.py` (`Report`), `acuan.py` (`Acuan`).
+  - `proses/`: `penyiapan.py` (`siapkan`), `pencocokan.py`, `pengisian.py` (`isi_report`).
+  - `keluaran/`: file Cek Data dan ekspor padanan.
+  - `penyimpanan.py`, `pembersihan.py`, `konfigurasi.py`, `galat.py`.
+  - `layanan.py`: menggabungkan simpanan dan proses untuk satu bulan.
+  - `web/`: `buat_aplikasi`, keamanan, dan rute per langkah (`file`, `model`, `kamus`, `hasil`).
+- `app/static/`: tampilan, JavaScript polos tanpa build (`index.html`, `app.js`, `gaya.css`).
+- `tests/`: tes dengan file tiruan dari `contoh.py`.
+- `mulai-windows.bat`, `mulai-linux.sh`, `Dockerfile`, `docker-compose.yml`, `auto-cutting.service`: cara menjalankan.
+
+## Perintah pengembang
+
+Pasang `requirements-dev.txt`, lalu dari root: `python -m pytest`, `python -m black app tests`, `python -m ruff check app tests`. Jalankan ketiganya setelah mengubah kode.
+
+## Alur
+
+1. **File:** unggah LPD, daily, dan report acuan. Jenisnya dikenali dari nama dan isi sheet (`kenali`), bukan nama file. Kalau report acuan tidak diunggah, dipakai report hasil bulan sebelumnya di server.
+2. **Model baru:** model LPD tanpa blok komponen diisi dari PFC (`baca_pfc`), disamakan dengan model lain, dipetakan ke nama lain di report, atau dilewati.
+3. **Nama:** nama model atau komponen daily yang belum dikenal dijawab pengguna dan masuk ke kamus yang berlaku untuk semua bulan.
+4. **Report:** `siapkan` → `isi_report` → `tulis_cek`, menghasilkan `Report_Auto_Cutting_YYYY-MM.xlsx` dan `Cek_Data_YYYY-MM.xlsx`.
+
+`siapkan` dipakai dua kali: dengan `Acuan` (ringkasan ringan, untuk tampilan) dan `Report` (file penuh, saat membuat report). `tambah_blok` di kedua kelas harus tetap sejalan.
+
+## Sumber data
+
+| Sumber | Yang dibaca |
+|---|---|
+| LPD | Sheet `PO Details`, qty dijumlah per `MODEL NAME` |
+| PFC | PDF, halaman `Cutting Die Specification`. PDF hasil scan ditolak |
+| Daily A | Semua sheet berawalan `COM LAS` |
+| Daily C | `COMELZ&LASER` dan sheet berawalan `GBOS` |
+| Daily D | `COMELZ A`, `COMELZ B`, dan `DATA` (Laser dan OKC selain Comelz) |
+| Daily E | `COMELZ` dan `LASER` |
+| Daily H | `COMELZ`, mesin EMMA dikenali dari kolom B |
+
+Yang juga tidak dihitung: baris tersembunyi, hasil kosong atau 0, dan tanggal di luar bulan report. Baris yang tanggalnya tidak terbaca tetap dihitung, disertai peringatan.
+
+## Report Excel
+
+- Report diedit langsung di XML-nya (kelas `Lembar` dan `Report`, memakai lxml) supaya format dan grafik utuh. **Jangan buka lalu simpan report dengan openpyxl.** openpyxl hanya untuk membaca input dan membuat file Cek Data dan padanan.
+- Sheet: sheet bulan (blok komponen per model), `Data Cutting`, `Summary`, `ALL Monthly`.
+- Kolom sheet bulan: C komponen, D pcs, E/F/G Dev, H/I/J IE, K/L/M Actual (urutan OKC/Laser/Manual).
+- Blok baru ditaruh paling bawah supaya baris lama tidak bergeser. Kalau baris `Data Cutting` bertambah, `_geser` menyesuaikan rujukannya.
+- `hitung` menulis ulang hasil rumus supaya angka langsung terlihat. Kalau rumus diubah, `hitung` harus ikut diubah.
+
+## Penyimpanan (folder data)
+
+- `kamus.json` (padanan nama) dan `model_baru.json` (komponen model baru) berlaku untuk semua bulan.
+- `bulan/YYYY-MM/`: `status.json`, `file/` (unggahan asli), `baca/` (hasil baca), `pfc/`, `hasil/`.
+- Perubahan data dilakukan di dalam `Penyimpanan.kunci`, dan JSON ditulis lewat `tulis_json` (atomik). Hanya boleh satu proses server per folder data.
+- Excel daily asli dihapus otomatis sesuai `HAPUS_DAILY_HARI`; hasil bacanya tetap disimpan.
+
+## Kebiasaan kode
+
+- Nama fungsi, variabel, dan pesan memakai bahasa Indonesia. Format mengikuti black (110 kolom), satu pernyataan per baris.
+- Fungsi baru diberi docstring singkat dan type hint. Pakai `logging`, bukan `print`, kecuali pesan awal di `server.py`.
+- Pesan kesalahan untuk pengguna: `Salah` di `layanan.py` dan `web/`, `ValueError` di `pembaca/`.
+- Permintaan API selain GET wajib membawa header `X-Aplikasi: auto-cutting`.
+- Di `app.js`, semua teks dari data harus lewat `esc()` sebelum masuk ke HTML.
