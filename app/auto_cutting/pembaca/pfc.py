@@ -5,6 +5,8 @@ import re
 
 from ..nama import teks
 
+JUDUL_MESIN = re.compile(r"CUTT(\.|ING)\s*MACHINE", re.I)  # "Cutt. Machine" atau "Cutting Machine"
+
 
 def baca_pfc(path: str) -> list[tuple[str, int, str, str]]:
     """Halaman Cutting Die Specification -> [(komponen, pcs, OKC/Laser/Manual, mesin)]"""
@@ -73,7 +75,7 @@ def baca_pfc(path: str) -> list[tuple[str, int, str, str]]:
                 if c:
                     kotak.append((no, c[0][0], c[0][1]))
             mesin = collections.defaultdict(list)
-            jangkar = [x for x in L if x[4].upper().startswith("CUTT. MACHINE")]
+            jangkar = [x for x in L if JUDUL_MESIN.match(x[4])]
             for j in jangkar:
                 k = [q for q in kotak if q[1] <= j[0] and q[2] < j[1]]
                 if not k:

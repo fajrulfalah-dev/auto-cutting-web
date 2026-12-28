@@ -53,7 +53,7 @@ Pasang `requirements-dev.txt`, lalu dari root: `python -m pytest`, `python -m bl
 | Sumber | Yang dibaca |
 |---|---|
 | LPD | Sheet `PO Details`, qty dijumlah per `MODEL NAME` |
-| PFC | PDF, halaman `Cutting Die Specification`. PDF hasil scan ditolak |
+| PFC | PDF, halaman `Cutting Die Specification`, mesin di bawah tulisan `Cutt. Machine` atau `Cutting Machine`. PDF hasil scan ditolak |
 | Daily A | Semua sheet berawalan `COM LAS` |
 | Daily C | `COMELZ&LASER` dan sheet berawalan `GBOS` |
 | Daily D | `COMELZ A`, `COMELZ B`, dan `DATA` (Laser dan OKC selain Comelz) |

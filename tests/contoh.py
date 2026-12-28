@@ -247,7 +247,7 @@ def daily_h(path):
     return _simpan(wb, path)
 
 
-def pfc(path):
+def pfc(path, judul_mesin="CUTT. MACHINE"):
     """PFC satu halaman: Toe Cap di Laser, Quarter di Comelz, Lining tanpa mesin."""
     pdf = pymupdf.open()
     hal = pdf.new_page(width=800, height=600)
@@ -265,7 +265,7 @@ def pfc(path):
         tulis(x, 200, str(i))
         tulis(x + 30, 200, nama)
         if mesin:
-            tulis(x + 20, 240, "CUTT. MACHINE")
+            tulis(x + 20, 240, judul_mesin)
             tulis(x + 20, 255, mesin)
     pdf.save(str(path))
     return str(path)

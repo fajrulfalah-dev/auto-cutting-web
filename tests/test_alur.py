@@ -86,6 +86,12 @@ def test_daily_e_tanpa_qty_dan_sheet_tersembunyi(berkas):
     assert laser and all(x["hidden"] for x in laser)
 
 
+@pytest.mark.parametrize("judul", ["Cutting Machine", "CUTTING MACHINE :", "Cutt. Machine"])
+def test_pfc_judul_mesin(tmp_path, judul):
+    hasil = baca_pfc(contoh.pfc(tmp_path / "pfc.pdf", judul))
+    assert [dev for _, _, dev, _ in hasil] == ["Laser", "OKC", "Manual"]
+
+
 def test_pfc(berkas):
     assert [(nama, pcs, dev) for nama, pcs, dev, _ in baca_pfc(berkas["pfc"])] == [
         ("Toe Cap", 2, "Laser"),
