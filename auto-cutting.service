@@ -1,0 +1,13 @@
+# Linux: jalan otomatis saat server menyala. Sesuaikan User dan folder /opt/auto-cutting-web
+[Unit]
+Description=Auto Cutting
+After=network.target
+
+[Service]
+User=autocutting
+WorkingDirectory=/opt/auto-cutting-web
+ExecStart=/opt/auto-cutting-web/mulai-linux.sh
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
