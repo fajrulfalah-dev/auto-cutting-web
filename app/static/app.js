@@ -1,126 +1,745 @@
 "use strict";
-const $=(s,e=document)=>e.querySelector(s),app=$("#app");
-const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const rb=n=>Math.round(n).toLocaleString("id-ID"),ps=x=>(x*100).toLocaleString("id-ID",{minimumFractionDigits:2,maximumFractionDigits:2})+"%";
-const BL=["Januari","Februari","Maret","April","Mei","Juni","Juli","Agustus","September","Oktober","November","Desember"],nb=b=>BL[+b.slice(5)-1]+" "+b.slice(0,4);
-const wkt=s=>new Date(s).toLocaleString("id-ID",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
-let D=null,daftar=[],lang=null,maju=null,pra=null,sibuk="",tolak=[],kt=0;
-function kabar(t,salah){const k=$("#kabar");k.textContent=t;k.className=salah?"salah":"";clearTimeout(kt);kt=setTimeout(()=>k.textContent="",salah?9000:4000)}
-async function api(u,o={}){
-  const h={"X-Aplikasi":"auto-cutting"};if(o.data){h["Content-Type"]="application/json";o.body=JSON.stringify(o.data);o.method="POST"}
-  let r;try{r=await fetch("api/"+u,{...o,headers:h})}catch{throw Error("Server tidak bisa dihubungi. Cek jaringan, lalu coba lagi.")}
-  const j=await r.json().catch(()=>({}));if(r.status==401&&u!="masuk"){layarMasuk();throw Error("Sesi habis. Silakan masuk lagi.")}
-  if(!r.ok)throw Error(j.pesan||"Permintaan gagal ("+r.status+").");return j}
-async function jalan(f,t){if(sibuk)return;sibuk=t||"Memproses";document.body.style.cursor="progress";try{await f()}catch(e){kabar(e.message,1)}finally{sibuk="";document.body.style.cursor="";if(D&&$(".atas"))gambar()}}
 
-function layarMasuk(){D=null;app.innerHTML=`<form class="panel masuk"><h2>Auto Cutting</h2><p class="redup">Report bulanan rasio auto cutting</p><label>Password<br><input type="password" id="sandi" autocomplete="current-password" required style="width:100%"></label><p id="sm" class="kecil" style="color:var(--salah)"></p><button class="u">Masuk</button></form>`;
-  $("#sandi").focus();$("form").onsubmit=async e=>{e.preventDefault();try{await api("masuk",{data:{password:$("#sandi").value}});await mulai()}catch(x){$("#sm").textContent=x.message}}}
-async function mulai(){daftar=await api("bulan");const d=new Date();d.setDate(0);const baw=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;let b=location.hash.slice(1);if(!/^20\d\d-(0[1-9]|1[0-2])$/.test(b))b=daftar[0]?.bulan||baw;await buka(b)}
-async function buka(b){D=await api("bulan/"+b);if(location.hash.slice(1)!=b)history.replaceState(null,"","#"+b);lang=null;pra=null;tolak=[];gambar()}
-const st=()=>{const s=D.siap;return[
-  {n:"File",k:!D.file.length&&!D.acuan?"Belum ada file":s?`${D.file.length} file`:"Belum lengkap",c:s?"ok":"awas"},
-  {n:"Model baru",k:!s?"Menunggu file":D.butuh.length?`${D.butuh.length} perlu PFC`:"Selesai",c:!s?"":D.butuh.length?"awas":"ok"},
-  {n:"Nama",k:!s?"Menunggu file":D.tanya.length?`${D.tanya.length} perlu dicek`:"Selesai",c:!s?"":D.tanya.length?"awas":"ok"},
-  {n:"Report",k:!D.hasil?"Belum dibuat":D.hasil.usang?"Perlu dibuat ulang":"Siap diunduh",c:!D.hasil?"":D.hasil.usang?"awas":"ok"}]};
-function gambar(){
-  if(lang==null)lang=!D.siap?0:D.butuh.length?1:D.tanya.length?2:3;
-  const bs=[...new Set([D.bulan,...daftar.map(x=>x.bulan)])].sort().reverse();
-  const sk=scrollY;
-  app.innerHTML=`<header class="atas"><b>Auto Cutting</b><label>Bulan <select id="bl">${bs.map(b=>`<option value="${b}" ${b==D.bulan?"selected":""}>${nb(b)}</option>`).join("")}<option value="+">Bulan lain…</option></select></label><button id="km">Kamus nama</button><button id="kl">Keluar</button></header>
-  ${lang=="k"?"":`<nav class="langkah" aria-label="Langkah">${st().map((x,i)=>`<button data-l="${i}" ${i==lang?'aria-current="step"':""}>${i+1}. ${x.n}<small class="${x.c}">${x.k}</small></button>`).join("")}</nav>`}<main>${lang=="k"?"":[hFile,hModel,hNama,hReport][lang]()}</main>`;
-  $("#bl").onchange=e=>{if(e.target.value!="+")return jalan(()=>buka(e.target.value));const m=$("main");m.innerHTML=`<form class="panel baris"><label>Bulan report <input type="month" id="bm" required min="2020-01" max="2099-12" placeholder="2026-11" pattern="20[0-9]{2}-(0[1-9]|1[0-2])"></label><button class="u">Buka</button><button type="button" id="bt">Batal</button></form>`;$("#bm").focus();$("#bt").onclick=gambar;$("form",m).onsubmit=e=>{e.preventDefault();const v=$("#bm").value;if(/^20\d\d-(0[1-9]|1[0-2])$/.test(v))jalan(()=>buka(v));else kabar("Tulis bulan seperti 2026-11.",1)}};
-  $("#km").onclick=()=>jalan(async()=>{K=await api("kamus");lang="k"});$("#kl").onclick=async()=>{try{await api("keluar",{method:"POST"})}finally{layarMasuk()}};
-  app.querySelectorAll("[data-l]").forEach(b=>b.onclick=()=>{lang=+b.dataset.l;pra=null;gambar();scrollTo(0,0)});
-  if(lang=="k")return pKamus();[pFile,pModel,pNama,pReport][lang]();scrollTo(0,sk)}
-const lanjut=(i,t)=>`<div><button class="u" data-l="${i}">${t}</button></div>`;
+/* ===================== alat bantu ===================== */
+const $ = (s, e = document) => e.querySelector(s);
+const $$ = (s, e = document) => [...e.querySelectorAll(s)];
+const app = $("#app");
 
-/* 1. File */
-const JN={LPD:"LPD",REPORT:"Report acuan",PADANAN:"Padanan nama"};
-function hFile(){
-  const f=D.file,kur=[];if(!D.lpd)kur.push("LPD bulan ini");if(!D.acuan)kur.push("report bulanan terakhir");
-  return`<div><h2>File ${nb(D.bulan)}</h2><p class="redup">Jenis dan gedung dikenali dari isi file, jadi nama file bebas. Daily boleh diunggah bertahap sepanjang bulan.</p></div>
-  <div class="jatuh" id="jt">${maju?`<p>Membaca ${maju.i} dari ${maju.n}: ${esc(maju.t)}</p><div class="maju"><i style="width:${maju.i/maju.n*100}%"></i></div>`:`<p><b>Tarik file ke sini</b></p><p class="redup">LPD, report bulanan, dan daily Gedung ${D.gedung.join(", ")}. Excel (.xlsx) atau satu ZIP.</p><button class="u" id="pl">Pilih file</button><input type="file" id="fi" multiple accept=".xlsx,.xlsm,.zip" hidden>`}</div>
-  ${tolak.length?`<div class="pesan">${tolak.map(esc).join("<br>")}</div>`:""}
-  ${kur.length&&f.length?`<div class="pesan">Masih perlu: ${kur.join(" dan ")}.</div>`:""}
-  ${D.siap?lanjut(D.butuh.length?1:D.tanya.length?2:3,"Lanjut"):""}
-  <section class="panel"><h3>Kelengkapan daily</h3><p class="redup kecil">Senin sampai Sabtu. Kotak kosong berarti belum ada data. Komponen yang hanya jalan di tanggal itu akan tertulis Manual.</p><div class="gulir" style="margin-top:12px"><table class="kal"><tr><th>Gedung</th>${D.hari.map(h=>`<th>${h}</th>`).join("")}</tr>${D.gedung.map(g=>`<tr><th>${g}</th>${D.hari.map(h=>D.ada[g].includes(h)?`<td class="ada" title="Gedung ${g} tanggal ${h}: ada">✓</td>`:`<td title="Gedung ${g} tanggal ${h}: belum ada">–</td>`).join("")}</tr>`).join("")}</table></div></section>
-  <section class="panel"><h3>Dipakai untuk report ini</h3><table><tr><td>LPD</td><td>${D.lpd?`${esc(D.lpd.nama)} <span class="redup">(${D.lpd.model} model, ${rb(D.lpd.qty)} pasang)</span>`:'<span class="cap awas">belum ada</span>'}</td></tr><tr><td>Report acuan</td><td>${D.acuan?esc(D.acuan):'<span class="cap awas">belum ada</span>'}</td></tr></table></section>
-  ${f.length?`<section class="panel"><h3>${f.length} file terunggah</h3>${D.simpan_hari?`<p class="redup kecil">Excel daily asli dihapus otomatis ${D.simpan_hari} hari setelah bulan berakhir, kalau report-nya sudah dibuat. Datanya tetap tersimpan.</p>`:""}<div class="gulir"><table><tr><th>File</th><th>Jenis</th><th>Tanggal data</th><th>Isi</th><th>Diunggah</th><th></th></tr>${f.map(x=>`<tr><td>${esc(x.nama)}</td><td>${x.galat?'<span class="cap salah">tidak terbaca</span>':!x.jenis?'<span class="cap awas">belum dibaca</span>':`<span style="white-space:nowrap">${JN[x.jenis]||"Daily Gedung "+esc(x.jenis)}</span>`}</td><td>${tgl(x.tgl)}${x.luar?' <span class="cap awas">di luar bulan ini</span>':""}</td><td>${esc(x.galat||x.ket||"")}${x.asli_dihapus?'<br><span class="kecil redup">Excel asli sudah dihapus, datanya tetap dipakai</span>':""}</td><td class="kecil redup">${wkt(x.waktu)}</td><td>${x.asli_dihapus?"":`<button class="t" data-bc="${x.id}">${x.jenis||x.galat?"Baca ulang":"Baca"}</button>`}<button class="t" data-hp="${x.id}" aria-label="Hapus ${esc(x.nama)}">Hapus</button></td></tr>`).join("")}</table></div></section>`:""}`}
-function tgl(t){if(!t?.length)return"";const f=x=>x.slice(8)+"/"+x.slice(5,7);return t.length>2?`${f(t[0])} – ${f(t.at(-1))}`:t.map(f).join(", ")}
-function pFile(){
-  const j=$("#jt"),i=$("#fi");if(i){$("#pl").onclick=()=>i.click();i.onchange=()=>kirim([...i.files])}
-  j.ondragover=e=>{e.preventDefault();j.classList.add("aktif")};j.ondragleave=()=>j.classList.remove("aktif");j.ondrop=e=>{e.preventDefault();j.classList.remove("aktif");if(!maju)kirim([...e.dataTransfer.files])};
-  app.querySelectorAll("[data-bc]").forEach(b=>b.onclick=()=>jalan(async()=>{await api(`bulan/${D.bulan}/baca/${b.dataset.bc}`,{method:"POST"});D=await api("bulan/"+D.bulan)}));
-  app.querySelectorAll("[data-hp]").forEach(b=>b.onclick=()=>{if(b.dataset.y)return jalan(async()=>{D=await api(`bulan/${D.bulan}/file/${b.dataset.hp}`,{method:"DELETE"});kabar("File dihapus.")});b.dataset.y=1;b.textContent="Yakin hapus?";setTimeout(()=>{b.dataset.y="";b.textContent="Hapus"},4000)})}
-function kirim(fs){if(!fs.length)return;jalan(async()=>{
-  const b=D.bulan;tolak=[];let antre=[];try{
-  for(let i=0;i<fs.length;i++){maju={i:i+1,n:fs.length,t:"mengirim "+fs[i].name};gambar();const f=new FormData;f.append("file",fs[i]);const r=await api(`bulan/${b}/unggah`,{method:"POST",body:f});antre.push(...r.baru);tolak.push(...r.tolak)}
-  for(let i=0;i<antre.length;i++){maju={i:i+1,n:antre.length,t:antre[i].nama};gambar();await api(`bulan/${b}/baca/${antre[i].id}`,{method:"POST"})}
-  }finally{maju=null;D=await api("bulan/"+b);daftar=await api("bulan")}
-  if(antre.length)kabar(`${antre.length} file selesai dibaca.`)})}
-addEventListener("beforeunload",e=>{if(maju)e.preventDefault()});
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const angka = (n) => Math.round(n).toLocaleString("id-ID");
+const persen = (x, d = 2) =>
+  (x * 100).toLocaleString("id-ID", { minimumFractionDigits: d, maximumFractionDigits: d }) + "%";
+const waktu = (s) =>
+  new Date(s).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-/* 2. Model baru */
-const kosong=`<div class="pesan">Unggah LPD dan report bulanan terakhir dulu di langkah File.</div>`;
-const tk=(k,m)=>`<div class="gulir"><table><tr><th class="n">No</th><th>Komponen</th><th class="n">Pcs</th><th>Dev</th>${m?"<th>Mesin di PFC</th>":""}</tr>${k.map((c,i)=>`<tr><td class="n">${i+1}</td><td>${esc(c.nama)}</td><td class="n">${c.pcs}</td><td><span class="cap ${c.dev}">${c.dev||"-"}</span></td>${m?`<td class="kecil redup">${esc(c.mesin||"tidak ada tabel mesin")}</td>`:""}</tr>`).join("")}</table></div>`;
-function hModel(){
-  if(!D.siap)return kosong;const m=D.butuh[0];let h=`<div><h2>Model baru</h2><p class="redup">Model di LPD yang belum punya daftar komponen di report. Cukup diisi sekali, bulan berikutnya tidak ditanya lagi.</p></div>`;
-  if(m){const n=D.butuh.length;h+=`<section class="panel" style="display:grid;gap:16px"><div><p class="redup kecil">${n} model tersisa, mulai dari qty terbesar</p><h2>${esc(m.model)}</h2><p>${rb(m.qty)} pasang</p></div>`;
-    if(pra)h+=`<div class="baris jarak"><h3>${esc(pra.nama)}: ${pra.komp.length} komponen</h3><span class="kecil redup">Cocokkan dulu dengan PDF-nya</span></div>${tk(pra.komp,1)}${n>1?`<fieldset style="border:0;padding:0;margin:0"><legend><b>Model lain yang memakai PFC ini</b></legend><div class="pilihan">${D.butuh.slice(1).map(x=>`<label><input type="checkbox" name="ikut" value="${esc(x.model)}"> ${esc(x.model)}</label>`).join("")}</div></fieldset>`:""}<div class="baris"><button class="u" id="sp">Simpan komponen</button><button id="ul">Unggah PDF lain</button></div>`;
-    else h+=`<div class="baris"><button class="u" id="up">Unggah PFC (PDF)</button><button id="lw">Lewati dulu</button><input type="file" id="pf" accept=".pdf" hidden></div>
-      <p class="kecil redup">${m.sementara?`Kalau dilewati, model ini sementara memakai komponen ${esc(m.sementara)}.`:"Kalau dilewati, qty tetap tercatat, tetapi model ini belum dihitung di rasio."}</p>
-      <details><summary>Tidak perlu PFC?</summary><div style="display:grid;gap:14px;margin-top:12px"><label><b>Komponennya sama dengan model lain</b><br><span class="kecil redup">Komponen dan Dev disalin, modelnya tetap terpisah.</span><br><span class="baris"><input type="text" id="sm" list="lb" placeholder="Ketik nama model" style="width:320px"><button id="sb">Samakan</button></span></label>
-      <label><b>Hanya beda penulisan nama</b><br><span class="kecil redup">Modelnya sudah ada di report dengan nama lain.</span><br><span class="baris"><input type="text" id="bd" list="lr" placeholder="Ketik nama di report" style="width:320px"><button id="bb">Pakai nama ini</button></span></label></div>
-      <datalist id="lb">${D.blok.map(x=>`<option value="${esc(x)}">`).join("")}</datalist><datalist id="lr">${D.baris.map(x=>`<option value="${esc(x)}">`).join("")}</datalist></details>`;
-    h+=`</section>`;
-    if(n>1)h+=`<section class="panel"><h3>Berikutnya</h3><table>${D.butuh.slice(1).map(x=>`<tr><td>${esc(x.model)}</td><td class="n">${rb(x.qty)} pasang</td></tr>`).join("")}</table></section>`}
-  else h+=`<div class="pesan ok">Semua model sudah punya daftar komponen${D.dilewati.length?", kecuali yang dilewati":""}.</div>`+lanjut(D.tanya.length?2:3,"Lanjut");
-  if(D.dilewati.length)h+=`<section class="panel"><h3>Dilewati</h3><table>${D.dilewati.map(x=>`<tr><td>${esc(x.model)}</td><td class="n">${rb(x.qty)} pasang</td><td>${x.sementara?"memakai "+esc(x.sementara):"belum dihitung di rasio"}</td><td><button class="t" data-bt="${esc(x.model)}">Isi sekarang</button></td></tr>`).join("")}</table></section>`;
-  if(D.selesai.length)h+=`<section class="panel"><h3>Sudah diisi</h3>${D.selesai.map(x=>`<details style="padding:8px 0"><summary>${esc(x.model)} <span class="redup">– ${esc(x.sumber)}, ${x.komp.length} komponen</span></summary>${tk(x.komp)}<button class="t" data-bt="${esc(x.model)}">Isi ulang model ini</button></details>`).join("")}</section>`;
-  return h}
-function pModel(){
-  if(!D.siap)return;const m=D.butuh[0]?.model,k=d=>jalan(async()=>{D=await api(`bulan/${D.bulan}/model`,{data:{model:m,...d}});pra=null;if(!D.butuh.length&&d.aksi!="batal")kabar("Semua model selesai.")});
-  app.querySelectorAll("[data-bt]").forEach(b=>b.onclick=()=>k({aksi:"batal",model:b.dataset.bt}));if(!m)return;
-  if(pra){$("#sp").onclick=()=>k({aksi:"pfc",token:pra.token,ikut:[...app.querySelectorAll("[name=ikut]:checked")].map(x=>x.value)});$("#ul").onclick=()=>{pra=null;gambar()};return}
-  $("#up").onclick=()=>$("#pf").click();$("#pf").onchange=e=>{const f=new FormData;f.append("file",e.target.files[0]);jalan(async()=>{pra=await api(`bulan/${D.bulan}/pfc`,{method:"POST",body:f})})};
-  $("#lw").onclick=()=>k({aksi:"lewati"});$("#sb").onclick=()=>k({aksi:"samakan",dari:$("#sm").value});$("#bb").onclick=()=>k({aksi:"beda",nama:$("#bd").value})}
+const BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+const HARI = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+const POLA_BULAN = /^20\d\d-(0[1-9]|1[0-2])$/;
+const namaBulan = (b) => BULAN[+b.slice(5) - 1] + " " + b.slice(0, 4);
+const bulanPendek = (b) => BULAN[+b.slice(5) - 1].slice(0, 3) + " " + b.slice(2, 4);
 
-/* 3. Nama */
-function kartu(v,i){const s=v.saran?v.saran.split("; "):[];const ur=[...v.daftar.filter(x=>s.includes(x)),...v.daftar.filter(x=>!s.includes(x))];
-  return`<div class="tanya" data-i="${i}"><div><h3>${esc(v.nama)}</h3>${v.model?`<p>di model ${esc(v.model)}</p>`:"<p>nama model</p>"}<p class="kecil redup">${esc(v.contoh)}</p></div><div>${s.length?`<p>Saran: <b>${s.map(esc).join(", ")}</b></p>`:"<p>Tidak ada saran. Pilih dari daftar.</p>"}
-  <details ${s.length?"":"open"}><summary>${s.length?"Pilih yang lain":"Daftar pilihan"}</summary><div class="pilihan">${ur.map(x=>`<label><input type="checkbox" value="${esc(x)}" ${s.includes(x)?"checked":""}> ${esc(x)}</label>`).join("")}</div></details>
-  <div class="baris" style="margin-top:10px"><button class="u" data-a="ok">${s.length?"Benar, simpan":"Simpan pilihan"}</button><button data-a="nanti">Nanti</button><button class="t" data-a="abaikan">${v.model?"Bukan komponen report, abaikan":"Abaikan model ini"}</button></div></div></div>`}
-function hNama(){
-  if(!D.siap)return kosong;const t=D.tanya,ds=t.filter(v=>v.saran).length;
-  let h=`<div><h2>Nama belum dikenal</h2><p class="redup">Penulisan di daily berbeda dengan LPD atau report. Jawaban disimpan di kamus dan dipakai seterusnya.</p></div>`;
-  if(t.length)h+=`<section class="panel"><div class="baris jarak" style="padding-bottom:16px"><h3>${t.length} nama</h3>${ds>1?`<button id="sm">Terima ${ds} saran sekaligus</button>`:""}</div>${t.map(kartu).join("")}</section>`;
-  else h+=`<div class="pesan ok">Semua nama sudah dikenali${D.tunda.length?", kecuali yang ditunda":""}.</div>`+(D.butuh.length?lanjut(1,"Selesaikan model baru"):lanjut(3,"Lanjut"));
-  if(D.tunda.length)h+=`<section class="panel"><h3>Ditunda</h3><p class="redup kecil">Belum dihitung, jadi komponennya bisa tertulis Manual.</p>${D.tunda.map((v,i)=>kartu(v,"t"+i)).join("")}</section>`;return h}
-function pNama(){
-  if(!D.siap)return;const k=j=>jalan(async()=>{D=await api(`bulan/${D.bulan}/nama`,{data:{jawaban:j}})}),r=(v,x)=>({jenis:v.jenis,model:v.model,nama:v.nama,...x});
-  app.querySelectorAll(".tanya").forEach(e=>{const i=e.dataset.i,v=i[0]=="t"?D.tunda[+i.slice(1)]:D.tanya[+i];e.querySelectorAll("[data-a]").forEach(b=>b.onclick=()=>{const p=[...e.querySelectorAll("input:checked")].map(x=>x.value);if(b.dataset.a=="ok"&&!p.length)return kabar("Centang minimal satu pilihan.",1);k([r(v,{aksi:b.dataset.a,padanan:p})])})});
-  if($("#sm"))$("#sm").onclick=()=>k(D.tanya.filter(v=>v.saran).map(v=>r(v,{aksi:"ok",padanan:v.saran.split("; ")})))}
+const GAMBAR = {
+  cek: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  awas: '<path d="M12 7v6M12 16.8v.2"/><circle cx="12" cy="12" r="9"/>',
+  unggah: '<path d="M12 16V5M7.5 9L12 4.5 16.5 9M4 15v4a1.5 1.5 0 001.5 1.5h13A1.5 1.5 0 0020 19v-4"/>',
+  unduh: '<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M4 16v3a1.5 1.5 0 001.5 1.5h13A1.5 1.5 0 0020 19v-3"/>',
+  buku: '<path d="M5 4.5h11a3 3 0 013 3v12H8a3 3 0 01-3-3zM5 16.5a3 3 0 013-3h11"/>',
+  keluar: '<path d="M10 4H5.5A1.5 1.5 0 004 5.5v13A1.5 1.5 0 005.5 20H10M15 8l4 4-4 4M19 12H9"/>',
+  kanan: '<path d="M9 5l7 7-7 7"/>',
+};
+const ikon = (n, u = 20) =>
+  `<svg width="${u}" height="${u}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${GAMBAR[n]}</svg>`;
 
-/* 4. Report */
-function tw(w){if(!w.length)return"";const g={};w.forEach(x=>(g[x[0]]??=[]).push(x));return`<section class="panel"><h3>${w.length} catatan</h3>${Object.entries(g).map(([k,a])=>`<details style="padding:6px 0"><summary>${esc(k)} (${a.length})</summary><ul style="margin:6px 0 0;padding-left:20px">${a.map(x=>`<li>${esc(x[1])}${x[2]?` <span class="kecil redup">${esc(x[2])}</span>`:""}</li>`).join("")}</ul></details>`).join("")}</section>`}
-function hReport(){
-  if(!D.siap)return kosong;const h=D.hasil,b=D.butuh.length,t=D.tanya.length,kr=D.gedung.filter(g=>!D.ada[g].length);
-  let o=`<div><h2>Report ${nb(D.bulan)}</h2>${h?`<p class="redup">Dibuat ${wkt(h.waktu)}</p>`:""}</div>`;
-  if(b||t)o+=`<div class="pesan">Sebelum membuat report, selesaikan ${[b?`${b} model baru`:"",t?`${t} nama`:""].filter(Boolean).join(" dan ")}.</div>`+lanjut(b?1:2,"Selesaikan sekarang");
-  else if(!h||h.usang)o+=`${h?`<div class="pesan">Ada data yang berubah setelah report ini dibuat. Buat ulang supaya hasilnya sesuai.</div>`:""}${kr.length?`<div class="pesan">Belum ada daily dari Gedung ${kr.join(", ")}.</div>`:""}<div class="baris"><button class="u" id="bu" ${sibuk?"disabled":""}>${sibuk?"Membuat report…":h?"Buat ulang report":"Buat report"}</button></div>`;
-  if(h)o+=`<section class="panel" style="display:grid;gap:20px;${h.usang?"opacity:.6":""}"><div class="rasio"><div class="a">Actual<strong>${ps(h.rasio[2])}</strong></div><div>Dev<strong>${ps(h.rasio[0])}</strong></div><div>IE<strong>${ps(h.rasio[1])}</strong></div></div>
-    <p>Komponen: <span class="cap OKC">OKC ${rb(h.okc)}</span> <span class="cap Laser">Laser ${rb(h.laser)}</span> <span class="cap">Manual ${rb(h.manual)}</span></p>${h.hijau.length?`<p>Model baru di Data Cutting: ${h.hijau.map(esc).join(", ")}</p>`:""}
-    <div class="baris"><a class="tombol" href="api/bulan/${D.bulan}/unduh/report">Unduh report bulanan</a><a class="tombol k" href="api/bulan/${D.bulan}/unduh/cek">Unduh cek data</a></div></section>`;
-  return o+tw(h&&!h.usang?h.warn:D.warn)}
-function pReport(){const b=$("#bu");if(b)b.onclick=()=>{jalan(async()=>{D=await api(`bulan/${D.bulan}/proses`,{method:"POST"});kabar("Report selesai dibuat.")});gambar()}}
+/* ===================== keadaan ===================== */
+let D = null; // data bulan yang dibuka (dari server)
+let K = null; // isi kamus
+let daftar = []; // semua bulan beserta rasionya
+let langkah = null; // 0..3, atau "k" untuk kamus
+let tergambar = null; // langkah yang terakhir digambar, untuk animasi
+let sibuk = false;
+let maju = null; // kemajuan unggah {i, n, t}
+let tolak = []; // file yang ditolak saat unggah
+let jenisFile = ""; // saringan daftar file
+let sel = null; // kotak kalender terpilih {g, h}
+let modelPilih = null; // model terpilih di langkah Model baru
+let caraIsi = "pfc"; // pfc | samakan | beda
+let pratinjau = null; // hasil baca PFC yang belum disimpan
+let saringNama = ""; // "" | saran | tanpa
 
-/* Kamus */
-let K=null;
-function pKamus(){
-  $("main").innerHTML=`<div class="baris jarak"><div><h2>Kamus nama</h2><p class="redup">Dipakai untuk semua bulan. Kalau ada yang salah, hapus barisnya, lalu sistem akan menanyakannya lagi.</p></div><div class="baris"><a class="tombol k" href="api/kamus.xlsx">Unduh Excel</a><button id="kb">Kembali</button></div></div>
-  <section class="panel"><h3>${K.nama.length} nama</h3>${K.nama.length?`<div class="gulir"><table><tr><th>Nama di file</th><th>Artinya</th><th>Berlaku di model</th><th></th></tr>${K.nama.map(r=>`<tr><td>${esc(r.nama)}</td><td>${r.ok=="OK"?esc(r.padanan):'<span class="cap">diabaikan</span>'}</td><td>${esc(r.model||(r.jenis=="MODEL LPD"?"nama model di LPD":"nama model di daily"))}</td><td><button class="t" data-id="${esc(r.id)}">Hapus</button></td></tr>`).join("")}</table></div>`:'<p class="redup">Belum ada. Terisi sendiri saat Anda menjawab di langkah Nama.</p>'}</section>
-  <section class="panel"><h3>${K.model.length} model yang komponennya diisi lewat aplikasi</h3>${K.model.length?`<table><tr><th>Model</th><th>Sumber</th><th class="n">Komponen</th><th></th></tr>${K.model.map(r=>`<tr><td>${esc(r.model)}</td><td>${esc(r.sumber)}</td><td class="n">${r.jumlah}</td><td><button class="t" data-m="${esc(r.model)}">Hapus</button></td></tr>`).join("")}</table>`:""}</section>`;
-  const h=(b,d)=>b.onclick=()=>{if(b.dataset.y)return jalan(async()=>{K=await api("kamus/hapus",{data:d});D=await api("bulan/"+D.bulan)});b.dataset.y=1;b.textContent="Yakin hapus?"};
-  app.querySelectorAll("[data-id]").forEach(b=>h(b,{id:b.dataset.id}));app.querySelectorAll("[data-m]").forEach(b=>h(b,{model:b.dataset.m}));$("#kb").onclick=()=>{lang=null;gambar()}}
-addEventListener("hashchange",()=>{if(D&&location.hash.slice(1)!=D.bulan)jalan(()=>buka(location.hash.slice(1)))});
-mulai().catch(e=>{if(!$(".masuk"))app.innerHTML=`<main><div class="pesan salah">${esc(e.message)}</div></main>`});
+/* ===================== server ===================== */
+let jamKabar = 0;
+function kabar(teks, salah) {
+  const k = $("#kabar");
+  k.textContent = teks;
+  k.className = salah ? "salah" : "";
+  clearTimeout(jamKabar);
+  jamKabar = setTimeout(() => (k.textContent = ""), salah ? 9000 : 4000);
+}
+
+async function api(url, opsi = {}) {
+  const headers = { "X-Aplikasi": "auto-cutting" };
+  if (opsi.data) {
+    headers["Content-Type"] = "application/json";
+    opsi = { method: "POST", body: JSON.stringify(opsi.data) };
+  }
+  let r;
+  try {
+    r = await fetch("api/" + url, { ...opsi, headers });
+  } catch {
+    throw Error("Server tidak bisa dihubungi. Cek jaringan, lalu coba lagi.");
+  }
+  const j = await r.json().catch(() => ({}));
+  if (r.status == 401 && url != "masuk") {
+    layarMasuk();
+    throw Error("Sesi habis. Silakan masuk lagi.");
+  }
+  if (!r.ok) throw Error(j.pesan || `Permintaan gagal (${r.status}).`);
+  return j;
+}
+const apiBulan = (url = "", opsi) => api(`bulan/${D.bulan}${url}`, opsi);
+
+/** Jalankan satu pekerjaan. Kalau gagal, layar tidak digambar ulang supaya isian tidak hilang. */
+async function jalan(kerja, tombol) {
+  if (sibuk) return;
+  sibuk = true;
+  $("#kabar").textContent = "";
+  document.body.classList.add("sibuk");
+  tombol?.classList.add("memuat");
+  try {
+    await kerja();
+    if (D) gambar();
+  } catch (e) {
+    kabar(e.message, true);
+  } finally {
+    sibuk = false;
+    document.body.classList.remove("sibuk");
+    tombol?.classList.remove("memuat");
+  }
+}
+
+/** Tombol hapus: tekan pertama minta kepastian, tekan kedua menjalankan. */
+function perluYakin(tombol, kerja) {
+  const asli = tombol.textContent;
+  tombol.onclick = () => {
+    if (tombol.classList.contains("yakin")) return jalan(kerja, tombol);
+    tombol.classList.add("yakin");
+    tombol.textContent = "Yakin hapus?";
+    setTimeout(() => {
+      tombol.classList.remove("yakin");
+      tombol.textContent = asli;
+    }, 4000);
+  };
+}
+
+/* ===================== masuk dan buka bulan ===================== */
+const merek = `<div class="merek"><img src="static/ikon.svg" alt="">Auto Cutting</div>`;
+
+function layarMasuk() {
+  D = null;
+  tergambar = null;
+  $("dialog")?.close();
+  app.innerHTML = `<form class="panel masuk">${merek}
+    <p class="redup">Report bulanan rasio auto cutting</p>
+    <label>Password<input type="password" id="sandi" autocomplete="current-password" required></label>
+    <div class="pesan salah" id="galat" role="alert" hidden></div>
+    <button class="u">Masuk</button></form>`;
+  $("#sandi").focus();
+  $("form").onsubmit = async (e) => {
+    e.preventDefault();
+    const tombol = $("button.u");
+    tombol.classList.add("memuat");
+    try {
+      await api("masuk", { data: { password: $("#sandi").value } });
+      await mulai();
+    } catch (x) {
+      const g = $("#galat");
+      if (g) {
+        g.textContent = x.message;
+        g.hidden = false;
+      }
+    } finally {
+      tombol.classList.remove("memuat");
+    }
+  };
+}
+
+async function mulai() {
+  daftar = await api("bulan");
+  let b = location.hash.slice(1);
+  if (!POLA_BULAN.test(b)) {
+    const lalu = new Date();
+    lalu.setDate(0);
+    b = daftar[0]?.bulan || `${lalu.getFullYear()}-${String(lalu.getMonth() + 1).padStart(2, "0")}`;
+  }
+  await buka(b);
+  gambar();
+}
+
+async function buka(b) {
+  D = await api("bulan/" + b);
+  if (location.hash.slice(1) != b) history.replaceState(null, "", "#" + b);
+  langkah = tergambar = pratinjau = sel = modelPilih = null;
+  tolak = [];
+  jenisFile = saringNama = "";
+}
+
+/* ===================== kerangka halaman ===================== */
+const langkahBerikut = () => (!D.siap ? 0 : D.butuh.length ? 1 : D.tanya.length ? 2 : 3);
+
+function statusLangkah() {
+  const s = D.siap;
+  return [
+    { n: "File", k: s ? `${D.file.length} file` : D.file.length || D.acuan ? "Belum lengkap" : "Belum ada file", c: s ? "ok" : "awas" },
+    { n: "Model baru", k: !s ? "Menunggu file" : D.butuh.length ? `${D.butuh.length} perlu diisi` : "Selesai", c: !s ? "" : D.butuh.length ? "awas" : "ok" },
+    { n: "Nama", k: !s ? "Menunggu file" : D.tanya.length ? `${D.tanya.length} perlu dicek` : "Selesai", c: !s ? "" : D.tanya.length ? "awas" : "ok" },
+    { n: "Report", k: !D.hasil ? "Belum dibuat" : D.hasil.usang ? "Perlu dibuat ulang" : "Siap diunduh", c: !D.hasil ? "" : D.hasil.usang ? "awas" : "ok" },
+  ];
+}
+
+const HALAMAN = [
+  [htmlFile, pasangFile],
+  [htmlModel, pasangModel],
+  [htmlNama, pasangNama],
+  [htmlReport, pasangReport],
+];
+
+function gambar() {
+  langkah ??= langkahBerikut();
+  const [html, pasang] = langkah == "k" ? [htmlKamus, pasangKamus] : HALAMAN[langkah];
+  const semua = [...new Set([D.bulan, ...daftar.map((x) => x.bulan)])].sort().reverse();
+  const pindah = tergambar !== langkah;
+  const gulir = scrollY;
+  const gulirModel = $(".pilihmodel")?.scrollTop;
+
+  app.innerHTML = `<div class="rangka">
+    <aside class="sisi">${merek}
+      <label class="pilihbulan"><span>Bulan report</span><select id="bulan" aria-label="Bulan report">
+        ${semua.map((b) => `<option value="${b}" ${b == D.bulan ? "selected" : ""}>${namaBulan(b)}</option>`).join("")}
+        <option value="+">Bulan lain…</option></select></label>
+      <nav class="langkah" aria-label="Langkah">
+        ${statusLangkah().map((x, i) => `<button data-l="${i}" class="${x.c}" ${i === langkah ? 'aria-current="step"' : ""}>
+          <span class="no">${x.c == "ok" ? ikon("cek", 17) : i + 1}</span><span class="nm">${x.n}</span><small>${x.k}</small></button>`).join("")}
+      </nav>
+      <div class="bawah">
+        <button id="kamus" title="Kamus nama" aria-label="Kamus nama" ${langkah == "k" ? 'aria-current="page"' : ""}>${ikon("buku")}<span>Kamus nama</span></button>
+        <button id="keluar" title="Keluar" aria-label="Keluar">${ikon("keluar")}<span>Keluar</span></button>
+      </div>
+    </aside>
+    <main><div class="isi ${pindah ? "baru-buka" : ""}">${html()}</div></main></div>
+    <dialog id="dlg"><form class="tumpuk"><h2>Buka bulan lain</h2>
+      <label>Bulan report<br><input type="month" id="bulanbaru" required min="2020-01" max="2099-12" placeholder="2026-11" style="width:100%"></label>
+      <div class="baris"><button class="u">Buka</button><button type="button" id="batal">Batal</button></div></form></dialog>`;
+
+  pasangKerangka();
+  pasang();
+  tergambar = langkah;
+  scrollTo(0, pindah ? 0 : gulir);
+  if (gulirModel && $(".pilihmodel")) $(".pilihmodel").scrollTop = gulirModel;
+}
+
+function pasangKerangka() {
+  const dlg = $("#dlg");
+  $("#bulan").onchange = (e) => {
+    const b = e.target.value;
+    if (b != "+") return jalan(() => buka(b));
+    e.target.value = D.bulan;
+    dlg.showModal();
+  };
+  $("#batal").onclick = () => dlg.close();
+  $("form", dlg).onsubmit = (e) => {
+    e.preventDefault();
+    const b = $("#bulanbaru").value;
+    if (!POLA_BULAN.test(b)) return kabar("Tulis bulan seperti 2026-11.", true);
+    dlg.close();
+    jalan(() => buka(b));
+  };
+  $("#kamus").onclick = () =>
+    jalan(async () => {
+      K = await api("kamus");
+      langkah = "k";
+    });
+  $("#keluar").onclick = async () => {
+    try {
+      await api("keluar", { method: "POST" });
+    } catch {
+      // tetap kembali ke layar masuk
+    }
+    layarMasuk();
+  };
+  $$("[data-l]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        langkah = +b.dataset.l;
+        gambar();
+      }),
+  );
+}
+
+const kepala = (judul, isi, tombol = "") => `<header class="kepala"><div><h1>${judul}</h1><p class="redup">${isi}</p></div>${tombol}</header>`;
+const lanjut = (i, teks = "Lanjut") => `<button class="u" data-l="${i}">${teks}${ikon("kanan", 17)}</button>`;
+const pesan = (isi, jenis = "") => `<div class="pesan ${jenis}">${ikon(jenis == "ok" ? "cek" : "awas")}<div>${isi}</div></div>`;
+const belumSiap = () => pesan("Unggah LPD dan report bulanan terakhir dulu di langkah File.") + `<div>${lanjut(0, "Ke langkah File")}</div>`;
+
+/** Kotak tarik-dan-lepas beserta tombol pilih file. */
+function pasangJatuh(kotak, terima) {
+  const isian = $("input[type=file]", kotak);
+  if (!isian) return;
+  $("button", kotak).onclick = () => isian.click();
+  isian.onchange = () => terima([...isian.files]);
+  kotak.ondragover = (e) => {
+    e.preventDefault();
+    kotak.classList.add("aktif");
+  };
+  kotak.ondragleave = (e) => {
+    if (!kotak.contains(e.relatedTarget)) kotak.classList.remove("aktif");
+  };
+  kotak.ondrop = (e) => {
+    e.preventDefault();
+    kotak.classList.remove("aktif");
+    terima([...e.dataTransfer.files]);
+  };
+}
+// file yang meleset dari kotak jangan sampai membuka file itu di browser
+for (const n of ["dragover", "drop"]) addEventListener(n, (e) => e.preventDefault());
+
+/** Saring elemen yang punya data-cari sesuai ketikan. */
+function pasangCari(isian, elemen, kosong) {
+  isian.oninput = () => {
+    const q = isian.value.trim().toLowerCase();
+    let n = 0;
+    for (const e of elemen) if (!(e.hidden = !e.dataset.cari.includes(q))) n++;
+    if (kosong) kosong.hidden = n > 0;
+  };
+}
+const cari = (...t) => `data-cari="${esc(t.join(" ").toLowerCase())}"`;
+
+/* ===================== 1. file ===================== */
+const JENIS = { LPD: "LPD", REPORT: "Report acuan", PADANAN: "Padanan nama" };
+const namaJenis = (x) => (x.galat ? "Tidak terbaca" : !x.jenis ? "Belum dibaca" : JENIS[x.jenis] || "Gedung " + x.jenis);
+
+function rentang(t) {
+  if (!t?.length) return "";
+  const f = (x) => x.slice(8) + "/" + x.slice(5, 7);
+  return t.length > 2 ? `${f(t[0])} – ${f(t.at(-1))}` : t.map(f).join(", ");
+}
+const isoHari = (h) => `${D.bulan}-${String(h).padStart(2, "0")}`;
+function hariIni() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+/** Hari yang daily-nya sudah seharusnya ada (sampai hari ini). */
+const hariLewat = () => D.hari.filter((h) => isoHari(h) <= hariIni());
+
+function htmlFile() {
+  const kurang = [!D.lpd && "LPD bulan ini", !D.acuan && "report bulanan terakhir"].filter(Boolean);
+  const berisi = D.gedung.filter((g) => D.ada[g].length);
+  const kartu = (ok, judul, isi) =>
+    `<div><span class="bulat ${ok ? "ok" : ""}">${ikon(ok ? "cek" : "awas")}</span><div><h3>${judul}</h3><p class="kecil redup putus">${isi}</p></div></div>`;
+  return `${kepala(`File ${namaBulan(D.bulan)}`, "Jenis dan gedung dikenali dari isi file, jadi nama file bebas. Daily boleh diunggah bertahap sepanjang bulan.", D.siap ? lanjut(langkahBerikut()) : "")}
+  <div class="syarat">
+    ${kartu(D.lpd, "LPD", D.lpd ? `${esc(D.lpd.nama)}<br>${D.lpd.model} model, ${angka(D.lpd.qty)} pasang` : "Belum ada")}
+    ${kartu(D.acuan, "Report acuan", D.acuan ? esc(D.acuan) : "Belum ada. Unggah report bulanan terakhir")}
+    ${kartu(berisi.length == D.gedung.length, "Daily", berisi.length ? `${berisi.length} dari ${D.gedung.length} gedung sudah ada datanya` : "Belum ada")}
+  </div>
+  <div class="jatuh" id="jatuh">${
+    maju
+      ? `<h3>Membaca ${maju.i} dari ${maju.n}</h3><p class="redup putus">${esc(maju.t)}</p><div class="maju"><i style="width:${(maju.i / maju.n) * 100}%"></i></div>`
+      : `${ikon("unggah", 34)}<h3>Tarik file ke sini</h3><p class="redup">LPD, report bulanan, dan daily Gedung ${D.gedung.join(", ")}. Excel (.xlsx) atau satu ZIP.</p>
+         <button class="u">Pilih file</button><input type="file" multiple accept=".xlsx,.xlsm,.zip" hidden>`
+  }</div>
+  ${tolak.length ? pesan(tolak.map(esc).join("<br>")) : ""}
+  ${kurang.length && D.file.length ? pesan(`Masih perlu: ${kurang.join(" dan ")}.`) : ""}
+  ${htmlKalender()}
+  ${D.file.length ? htmlDaftarFile() : ""}`;
+}
+
+function htmlKalender() {
+  const lewat = hariLewat();
+  const kotak = (g, h) => {
+    const ada = D.ada[g].includes(h);
+    const nanti = !ada && isoHari(h) > hariIni();
+    const ket = ada ? "ada" : nanti ? "belum waktunya" : "belum ada";
+    return `<td><button data-g="${g}" data-h="${h}" class="${ada ? "ada" : nanti ? "nanti" : ""}" aria-pressed="${sel?.g == g && sel?.h == h}"
+      title="Gedung ${g}, ${h} ${namaBulan(D.bulan)}: ${ket}" aria-label="Gedung ${g} tanggal ${h}: ${ket}">${ada ? "✓" : "–"}</button></td>`;
+  };
+  return `<section class="panel tumpuk"><div><h2>Kelengkapan daily</h2>
+    <p class="redup">Senin sampai Sabtu. Klik satu kotak untuk melihat filenya. Komponen yang hanya jalan di tanggal kosong akan tertulis Manual.</p></div>
+    <div class="gulir"><table class="kal"><thead><tr><th></th>${D.hari.map((h) => `<th>${h}</th>`).join("")}</tr></thead>
+    <tbody>${D.gedung.map((g) => `<tr><th>Gedung ${g}<small>${lewat.filter((h) => D.ada[g].includes(h)).length} dari ${lewat.length} hari</small></th>${D.hari.map((h) => kotak(g, h)).join("")}</tr>`).join("")}</tbody></table></div>
+    <div id="rinci" aria-live="polite">${htmlRinci()}</div></section>`;
+}
+
+function htmlRinci() {
+  if (!sel) return "";
+  const { g, h } = sel;
+  const hari = HARI[new Date(isoHari(h) + "T00:00").getDay()];
+  const f = D.file.filter((x) => x.jenis == g && x.tgl?.includes(isoHari(h)));
+  return `<div class="rinci"><b>Gedung ${g}, ${hari} ${h} ${namaBulan(D.bulan)}</b>
+    ${f.length ? f.map((x) => `<p class="putus">${esc(x.nama)} <span class="redup">(${esc(x.ket)}, diunggah ${waktu(x.waktu)})</span></p>`).join("") : `<p>Belum ada daily untuk tanggal ini.</p>`}</div>`;
+}
+
+function htmlDaftarFile() {
+  const jumlah = {};
+  for (const x of D.file) jumlah[namaJenis(x)] = (jumlah[namaJenis(x)] || 0) + 1;
+  if (!jumlah[jenisFile]) jenisFile = "";
+  const chip = (j, teks, n) => `<button data-j="${esc(j)}" aria-pressed="${j == jenisFile}">${esc(teks)} <span>${n}</span></button>`;
+  const isi = (x) => `<tr data-jenis="${esc(namaJenis(x))}">
+    <td class="putus">${esc(x.nama)}${x.galat ? `<br><span class="kecil" style="color:var(--salah)">${esc(x.galat)}</span>` : ""}${x.asli_dihapus ? '<br><span class="kecil redup">Excel asli sudah dihapus, datanya tetap dipakai</span>' : ""}</td>
+    <td><span class="cap ${x.galat ? "salah" : x.jenis ? "" : "awas"}">${esc(namaJenis(x))}</span></td>
+    <td>${rentang(x.tgl)}${x.luar ? ' <span class="cap awas">di luar bulan ini</span>' : ""}</td>
+    <td class="redup">${esc(x.ket || "")}</td><td class="kecil redup" style="white-space:nowrap">${waktu(x.waktu)}</td>
+    <td class="aksi">${x.asli_dihapus ? "" : `<button class="t" data-baca="${x.id}">${x.jenis || x.galat ? "Baca ulang" : "Baca"}</button>`}<button class="t" data-hapus="${x.id}" aria-label="Hapus ${esc(x.nama)}">Hapus</button></td></tr>`;
+  return `<section class="panel tumpuk"><div><h2>File terunggah</h2>
+    ${D.simpan_hari ? `<p class="redup kecil">Excel daily asli dihapus otomatis ${D.simpan_hari} hari setelah bulan berakhir, kalau report-nya sudah dibuat. Datanya tetap tersimpan.</p>` : ""}</div>
+    <div class="saring" id="jenis">${chip("", "Semua", D.file.length)}${Object.entries(jumlah).sort().map(([j, n]) => chip(j, j, n)).join("")}</div>
+    <div class="gulir"><table class="daftar"><thead><tr><th>File</th><th>Jenis</th><th>Tanggal data</th><th>Isi</th><th>Diunggah</th><th></th></tr></thead><tbody>${D.file.map(isi).join("")}</tbody></table></div></section>`;
+}
+
+function pasangFile() {
+  pasangJatuh($("#jatuh"), kirim);
+  $$(".kal button").forEach(
+    (b) =>
+      (b.onclick = () => {
+        const sama = sel?.g == b.dataset.g && sel?.h == b.dataset.h;
+        sel = sama ? null : { g: b.dataset.g, h: +b.dataset.h };
+        $$(".kal button").forEach((x) => x.setAttribute("aria-pressed", x == b && !sama));
+        $("#rinci").innerHTML = htmlRinci();
+      }),
+  );
+  const saring = () => {
+    $$("#jenis button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.j == jenisFile));
+    $$("[data-jenis]").forEach((r) => (r.hidden = !!jenisFile && r.dataset.jenis != jenisFile));
+  };
+  $$("#jenis button").forEach(
+    (b) =>
+      (b.onclick = () => {
+        jenisFile = b.dataset.j;
+        saring();
+      }),
+  );
+  saring();
+  $$("[data-baca]").forEach(
+    (b) =>
+      (b.onclick = () =>
+        jalan(async () => {
+          await apiBulan("/baca/" + b.dataset.baca, { method: "POST" });
+          D = await apiBulan();
+        }, b)),
+  );
+  $$("[data-hapus]").forEach((b) =>
+    perluYakin(b, async () => {
+      D = await apiBulan("/file/" + b.dataset.hapus, { method: "DELETE" });
+      kabar("File dihapus.");
+    }),
+  );
+}
+
+function kirim(files) {
+  if (!files.length || maju) return;
+  jalan(async () => {
+    const antre = [];
+    tolak = [];
+    const tampil = (i, n, t) => {
+      maju = { i, n, t };
+      gambar();
+    };
+    try {
+      for (const [i, f] of files.entries()) {
+        tampil(i + 1, files.length, "Mengirim " + f.name);
+        const isi = new FormData();
+        isi.append("file", f);
+        const r = await apiBulan("/unggah", { method: "POST", body: isi });
+        antre.push(...r.baru);
+        tolak.push(...r.tolak);
+      }
+      for (const [i, x] of antre.entries()) {
+        tampil(i + 1, antre.length, x.nama);
+        await apiBulan("/baca/" + x.id, { method: "POST" });
+      }
+    } finally {
+      maju = null;
+      if (D) {
+        D = await apiBulan();
+        daftar = await api("bulan");
+        gambar();
+      }
+    }
+    if (antre.length) kabar(`${antre.length} file selesai dibaca.`);
+  });
+}
+addEventListener("beforeunload", (e) => {
+  if (maju) e.preventDefault();
+});
+
+/* ===================== 2. model baru ===================== */
+const tabelKomponen = (komp, denganMesin) => `<div class="gulir"><table class="daftar"><thead><tr><th class="n">No</th><th>Komponen</th><th class="n">Pcs</th><th>Dev</th>${denganMesin ? "<th>Mesin di PFC</th>" : ""}</tr></thead>
+  <tbody>${komp.map((c, i) => `<tr><td class="n redup">${i + 1}</td><td>${esc(c.nama)}</td><td class="n">${c.pcs}</td><td><span class="cap ${c.dev}">${c.dev || "-"}</span></td>${denganMesin ? `<td class="kecil redup">${esc(c.mesin || "tidak ada tabel mesin")}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
+
+function htmlModel() {
+  if (!D.siap) return kepala("Model baru", "Model di LPD yang belum punya daftar komponen di report.") + belumSiap();
+  const semua = [...D.butuh, ...D.dilewati, ...D.selesai];
+  if (!semua.some((x) => x.model == modelPilih)) {
+    modelPilih = semua[0]?.model;
+    pratinjau = null;
+  }
+  const grup = (judul, isi) =>
+    isi.length
+      ? `<h3>${judul}</h3>${isi.map((x) => `<button data-m="${esc(x.model)}" aria-pressed="${x.model == modelPilih}"><span>${esc(x.model)}</span><small>${angka(x.qty)}</small></button>`).join("")}`
+      : "";
+  return `${kepala("Model baru", "Model di LPD yang belum punya daftar komponen di report. Cukup diisi sekali, bulan berikutnya tidak ditanya lagi.", D.butuh.length ? "" : lanjut(langkahBerikut()))}
+  ${D.butuh.length ? "" : pesan(`Semua model sudah punya daftar komponen${D.dilewati.length ? ", kecuali yang dilewati" : ""}.`, "ok")}
+  ${semua.length ? `<div class="dua"><nav class="panel pilihmodel" aria-label="Daftar model">${grup("Perlu diisi", D.butuh)}${grup("Dilewati", D.dilewati)}${grup("Sudah diisi", D.selesai)}</nav>
+    <section class="panel tumpuk">${htmlIsiModel()}</section></div>` : ""}`;
+}
+
+function htmlIsiModel() {
+  const ada = (l) => l.find((x) => x.model == modelPilih);
+  const judul = (x, ket) => `<div><h2>${esc(x.model)}</h2><p class="redup">${angka(x.qty)} pasang${ket}</p></div>`;
+  let x = ada(D.selesai);
+  if (x) return `${judul(x, `, ${x.komp.length} komponen. ${esc(x.sumber)}`)}${tabelKomponen(x.komp)}<div><button data-batal>Isi ulang model ini</button></div>`;
+  x = ada(D.dilewati);
+  if (x)
+    return `${judul(x, "")}${pesan(x.sementara ? `Dilewati. Sementara memakai komponen ${esc(x.sementara)}.` : "Dilewati. Qty tercatat, tetapi belum dihitung di rasio.")}<div><button class="u" data-batal>Isi sekarang</button></div>`;
+  x = ada(D.butuh);
+  if (pratinjau) {
+    const lain = D.butuh.filter((y) => y != x);
+    return `${judul(x, "")}<div class="baris jarak"><h3 class="putus">${esc(pratinjau.nama)}: ${pratinjau.komp.length} komponen</h3><span class="kecil redup">Cocokkan dulu dengan PDF-nya</span></div>
+      ${tabelKomponen(pratinjau.komp, true)}
+      ${lain.length ? `<div class="tumpuk" style="gap:8px" role="group" aria-label="Model lain yang memakai PFC ini"><h3>Model lain yang memakai PFC ini</h3><div class="pilihan">${lain.map((y) => `<label><input type="checkbox" name="ikut" value="${esc(y.model)}">${esc(y.model)}</label>`).join("")}</div></div>` : ""}
+      <div class="baris"><button class="u" id="simpanpfc">Simpan komponen</button><button id="gantipfc">Pakai PDF lain</button></div>`;
+  }
+  const opsi = (l) => l.map((y) => `<option value="${esc(y)}">`).join("");
+  const isi = {
+    pfc: `<div class="jatuh" id="jatuhpfc">${ikon("unggah", 32)}<h3>Tarik PFC ke sini</h3><p class="redup">Satu file PDF. Komponen, pcs, dan Dev dibaca otomatis.</p><button class="u">Pilih PDF</button><input type="file" accept=".pdf" hidden></div>`,
+    samakan: `<form class="tumpuk" data-aksi="samakan" data-kunci="dari"><label><b>Komponennya sama dengan model mana?</b><br><span class="redup">Komponen dan Dev disalin, modelnya tetap terpisah.</span>
+      <input type="text" list="opsi" placeholder="Ketik nama model" required style="width:100%;margin-top:8px"></label><datalist id="opsi">${opsi(D.blok)}</datalist><div><button class="u">Samakan</button></div></form>`,
+    beda: `<form class="tumpuk" data-aksi="beda" data-kunci="nama"><label><b>Di report tertulis sebagai apa?</b><br><span class="redup">Modelnya sudah ada di report, hanya penulisannya berbeda.</span>
+      <input type="text" list="opsi" placeholder="Ketik nama di report" required style="width:100%;margin-top:8px"></label><datalist id="opsi">${opsi(D.baris)}</datalist><div><button class="u">Pakai nama ini</button></div></form>`,
+  }[caraIsi];
+  const tab = (k, t) => `<button data-cara="${k}" aria-pressed="${k == caraIsi}">${t}</button>`;
+  return `${judul(x, "")}<div class="tab">${tab("pfc", "Unggah PFC")}${tab("samakan", "Sama dengan model lain")}${tab("beda", "Beda penulisan")}</div>${isi}
+    <div class="baris"><button id="lewati">Lewati dulu</button><span class="kecil redup" style="flex:1 1 220px">${x.sementara ? `Kalau dilewati, sementara memakai komponen ${esc(x.sementara)}.` : "Kalau dilewati, qty tetap tercatat, tetapi belum dihitung di rasio."}</span></div>`;
+}
+
+function pasangModel() {
+  if (!D.siap) return;
+  const ubah = (isi, tombol) =>
+    jalan(async () => {
+      const m = modelPilih;
+      D = await apiBulan("/model", { data: { model: m, ...isi } });
+      pratinjau = null;
+      if (isi.aksi == "batal") return;
+      modelPilih = D.butuh[0]?.model ?? m;
+      kabar(D.butuh.length ? `${m} tersimpan. ${D.butuh.length} model lagi.` : "Semua model selesai.");
+    }, tombol);
+  const klik = (s, f) => $$(s).forEach((b) => (b.onclick = () => f(b)));
+
+  klik("[data-m]", (b) => {
+    if (b.dataset.m != modelPilih) pratinjau = null;
+    modelPilih = b.dataset.m;
+    gambar();
+  });
+  klik("[data-cara]", (b) => {
+    caraIsi = b.dataset.cara;
+    gambar();
+  });
+  klik("[data-batal]", (b) => ubah({ aksi: "batal" }, b));
+  klik("#lewati", (b) => ubah({ aksi: "lewati" }, b));
+  klik("#simpanpfc", (b) => ubah({ aksi: "pfc", token: pratinjau.token, ikut: $$("[name=ikut]:checked").map((x) => x.value) }, b));
+  klik("#gantipfc", () => {
+    pratinjau = null;
+    gambar();
+  });
+  const form = $("form[data-aksi]");
+  if (form)
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      ubah({ aksi: form.dataset.aksi, [form.dataset.kunci]: $("input", form).value.trim() }, $("button", form));
+    };
+  if ($("#jatuhpfc"))
+    pasangJatuh($("#jatuhpfc"), ([f]) => {
+      if (!f) return;
+      const isi = new FormData();
+      isi.append("file", f);
+      jalan(async () => {
+        pratinjau = await apiBulan("/pfc", { method: "POST", body: isi });
+      }, $("#jatuhpfc button"));
+    });
+}
+
+/* ===================== 3. nama ===================== */
+const daftarSaran = (v) => (v.saran ? v.saran.split("; ") : []);
+
+function kartuNama(v, id) {
+  const s = daftarSaran(v);
+  const urut = [...v.daftar.filter((x) => s.includes(x)), ...v.daftar.filter((x) => !s.includes(x))];
+  return `<article class="panel tanya" data-id="${id}" data-saran="${s.length ? "saran" : "tanpa"}">
+    <div class="tumpuk" style="align-content:start;gap:10px"><div><p class="kecil redup">Tertulis di daily</p><h2 class="putus">${esc(v.nama)}</h2>
+      <p>${v.model ? `Komponen di model ${esc(v.model)}` : "Nama model"}</p></div><p class="kecil redup asal putus">${esc(v.contoh)}</p></div>
+    <div class="tumpuk" style="gap:12px;align-content:start"><div class="baris jarak"><h3>${s.length ? "Apakah ini maksudnya?" : "Pilih yang dimaksud"}</h3>
+      ${urut.length > 8 ? `<input type="search" placeholder="Cari pilihan" aria-label="Cari pilihan" style="width:180px">` : ""}</div>
+      <div class="pilihan">${urut.map((x) => `<label ${cari(x)}><input type="checkbox" value="${esc(x)}" ${s.includes(x) ? "checked" : ""}>${esc(x)}</label>`).join("")}</div>
+      <div class="baris"><button class="u" data-a="ok">Simpan</button><button data-a="nanti">Nanti</button><button class="t" data-a="abaikan">${v.model ? "Bukan komponen report, abaikan" : "Abaikan model ini"}</button></div></div></article>`;
+}
+
+function htmlNama() {
+  const judul = "Nama belum dikenal";
+  if (!D.siap) return kepala(judul, "Penulisan di daily yang berbeda dengan LPD atau report.") + belumSiap();
+  const t = D.tanya;
+  const bersaran = t.filter((v) => v.saran).length;
+  if ((saringNama == "saran" && !bersaran) || (saringNama == "tanpa" && bersaran == t.length)) saringNama = "";
+  const chip = (k, teks, n) => (n ? `<button data-s="${k}" aria-pressed="${k == saringNama}">${teks} <span>${n}</span></button>` : "");
+  return `${kepala(judul, "Penulisan di daily berbeda dengan LPD atau report. Jawaban disimpan di kamus dan dipakai seterusnya.", t.length ? "" : D.butuh.length ? lanjut(1, "Selesaikan model baru") : lanjut(3))}
+  ${t.length ? `<div class="baris jarak"><div class="saring" id="saring">${chip("", "Semua", t.length)}${chip("saran", "Ada saran", bersaran)}${chip("tanpa", "Tanpa saran", t.length - bersaran)}</div>
+      ${bersaran > 1 ? `<button id="terima">${ikon("cek", 17)}Terima ${bersaran} saran sekaligus</button>` : ""}</div>${t.map((v, i) => kartuNama(v, i)).join("")}`
+    : pesan(`Semua nama sudah dikenali${D.tunda.length ? ", kecuali yang ditunda" : ""}.`, "ok")}
+  ${D.tunda.length ? `<div><h2>Ditunda</h2><p class="redup">Belum dihitung, jadi komponennya bisa tertulis Manual.</p></div>${D.tunda.map((v, i) => kartuNama(v, "t" + i)).join("")}` : ""}`;
+}
+
+function pasangNama() {
+  if (!D.siap) return;
+  const jawab = (v, isi) => ({ jenis: v.jenis, model: v.model, nama: v.nama, ...isi });
+  const simpan = (jawaban, tombol) =>
+    jalan(async () => {
+      D = await apiBulan("/nama", { data: { jawaban } });
+      kabar(D.tanya.length ? `Tersimpan. ${D.tanya.length} nama lagi.` : "Semua nama selesai.");
+    }, tombol);
+
+  $$(".tanya").forEach((k) => {
+    const id = k.dataset.id;
+    const v = id[0] == "t" ? D.tunda[+id.slice(1)] : D.tanya[+id];
+    const terpilih = () => $$("input:checked", k).map((x) => x.value);
+    const ok = $("[data-a=ok]", k);
+    const hitung = () => {
+      const n = terpilih().length;
+      ok.disabled = !n;
+      ok.textContent = n > 1 ? `Simpan ${n} pilihan` : "Simpan";
+    };
+    $(".pilihan", k).onchange = hitung;
+    hitung();
+    if ($("[type=search]", k)) pasangCari($("[type=search]", k), $$(".pilihan label", k));
+    $$("[data-a]", k).forEach((b) => (b.onclick = () => simpan([jawab(v, { aksi: b.dataset.a, padanan: terpilih() })], b)));
+  });
+
+  const saring = () => {
+    $$("#saring button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.s == saringNama));
+    $$(".tanya").forEach((k) => (k.hidden = k.dataset.id[0] != "t" && !!saringNama && k.dataset.saran != saringNama));
+  };
+  $$("#saring button").forEach(
+    (b) =>
+      (b.onclick = () => {
+        saringNama = b.dataset.s;
+        saring();
+      }),
+  );
+  saring();
+  const terima = $("#terima");
+  if (terima)
+    terima.onclick = () => simpan(D.tanya.filter((v) => v.saran).map((v) => jawab(v, { aksi: "ok", padanan: daftarSaran(v) })), terima);
+}
+
+/* ===================== 4. report ===================== */
+function htmlReport() {
+  const h = D.hasil;
+  const judul = `Report ${namaBulan(D.bulan)}`;
+  if (!D.siap) return kepala(judul, "Rasio dan file Excel hasil.") + belumSiap();
+  const b = D.butuh.length;
+  const t = D.tanya.length;
+  const siapBuat = !b && !t && (!h || h.usang);
+  const tanpaDaily = D.gedung.filter((g) => !D.ada[g].length);
+  const tombol = siapBuat
+    ? `<button class="u" id="buat">${h ? "Buat ulang report" : "Buat report"}</button>`
+    : h && !h.usang
+      ? `<div class="baris"><a class="tombol" href="api/bulan/${D.bulan}/unduh/cek">${ikon("unduh", 18)}Cek data</a><a class="tombol u" href="api/bulan/${D.bulan}/unduh/report">${ikon("unduh", 18)}Unduh report</a></div>`
+      : "";
+  const sisa = [b && `${b} model baru`, t && `${t} nama`].filter(Boolean).join(" dan ");
+  return `${kepala(judul, h ? `Dibuat ${waktu(h.waktu)}` : "Semua data sudah dikumpulkan di sini sebelum report dibuat.", tombol)}
+  ${b || t ? pesan(`Sebelum membuat report, selesaikan ${sisa}.`) + `<div>${lanjut(b ? 1 : 2, "Selesaikan sekarang")}</div>` : ""}
+  ${siapBuat && h ? pesan("Ada data yang berubah setelah report ini dibuat. Buat ulang supaya hasilnya sesuai.") : ""}
+  ${siapBuat && !h && !tanpaDaily.length ? pesan("Semua siap. Tekan Buat report untuk menghitung rasionya.", "ok") : ""}
+  ${siapBuat && tanpaDaily.length ? pesan(`Belum ada daily dari Gedung ${tanpaDaily.join(", ")}.`) : ""}
+  ${h ? htmlHasil(h) : ""}${htmlTren()}${htmlCatatan(h && !h.usang ? h.warn : D.warn)}`;
+}
+
+function htmlHasil(h) {
+  const meter = (nama, x, kelas = "") =>
+    `<div class="${kelas}"><p class="redup">${nama}</p><strong>${persen(x)}</strong><div class="meter"><i style="width:${Math.min(100, x * 100)}%"></i></div></div>`;
+  const lalu = daftar.filter((x) => x.rasio && x.bulan < D.bulan).sort((a, b) => (a.bulan < b.bulan ? 1 : -1))[0];
+  const selisih = lalu ? (h.rasio[2] - lalu.rasio[2]) * 100 : 0;
+  const poin = Math.abs(selisih).toLocaleString("id-ID", { maximumFractionDigits: 2 });
+  const total = h.okc + h.laser + h.manual || 1;
+  const bagian = [["OKC", h.okc, "okc"], ["Laser", h.laser, "laser"], ["Manual", h.manual, "man"]].filter((x) => x[1]);
+  return `<section class="panel tumpuk" style="gap:26px;${h.usang ? "opacity:.6" : ""}">
+    <div class="rasio">${meter("Actual", h.rasio[2], "utama")}${meter("Dev", h.rasio[0])}${meter("IE", h.rasio[1])}</div>
+    ${lalu ? `<p>Actual ${poin == "0" ? "sama dengan" : `<b class="${selisih > 0 ? "naik" : "turun"}">${selisih > 0 ? "▲ naik" : "▼ turun"} ${poin} poin</b> dari`} ${namaBulan(lalu.bulan)} <span class="redup">(${persen(lalu.rasio[2])})</span></p>` : ""}
+    <div class="tumpuk" style="gap:10px"><h3>${angka(total)} komponen menurut mesin Actual</h3>
+      <div class="susun" aria-hidden="true">${bagian.map(([n, x, w]) => `<i class="w-${w}" style="flex:${x}" title="${n}: ${angka(x)} komponen (${persen(x / total, 1)})"></i>`).join("")}</div>
+      <div class="legenda">${bagian.map(([n, x, w]) => `<span><i class="w-${w}"></i>${n} <b>${angka(x)}</b> <span class="redup">${persen(x / total, 1)}</span></span>`).join("")}</div></div>
+    ${h.hijau.length ? `<p>Model baru di Data Cutting: ${h.hijau.map(esc).join(", ")}</p>` : ""}</section>`;
+}
+
+/** Rasio Actual per bulan. Klik satu batang untuk membuka bulan itu. */
+function htmlTren() {
+  const isi = daftar.filter((x) => x.rasio).sort((a, b) => (a.bulan < b.bulan ? -1 : 1)).slice(-12);
+  if (isi.length < 2) return "";
+  return `<section class="panel tumpuk"><div><h2>Rasio Actual per bulan</h2><p class="redup">Skala 0 sampai 100%. Klik batang untuk membuka bulannya.</p></div>
+    <div><div class="tren">${isi.map((x) => `<button data-b="${x.bulan}" ${x.bulan == D.bulan ? 'aria-current="true"' : ""} aria-label="${namaBulan(x.bulan)}: Actual ${persen(x.rasio[2])}"
+      title="${namaBulan(x.bulan)}&#10;Actual ${persen(x.rasio[2])}&#10;Dev ${persen(x.rasio[0])}&#10;IE ${persen(x.rasio[1])}"><b>${persen(x.rasio[2], 1)}</b><i style="height:${Math.min(100, x.rasio[2] * 100) * 0.85}%"></i></button>`).join("")}</div>
+    <div class="trenbln" aria-hidden="true">${isi.map((x) => `<span>${bulanPendek(x.bulan)}</span>`).join("")}</div></div></section>`;
+}
+
+function htmlCatatan(warn) {
+  if (!warn.length) return "";
+  const grup = {};
+  for (const [jenis, isi, lokasi] of warn) (grup[jenis] ??= []).push([isi, lokasi]);
+  return `<section class="panel"><h2 style="margin-bottom:12px">${warn.length} catatan</h2>${Object.entries(grup)
+    .map(([k, l]) => `<details><summary>${ikon("kanan", 16)}${esc(k)} <span class="cap">${l.length}</span></summary>
+      <ul>${l.map(([isi, lokasi]) => `<li class="putus">${esc(isi)}${lokasi ? ` <span class="kecil redup">${esc(lokasi)}</span>` : ""}</li>`).join("")}</ul></details>`)
+    .join("")}</section>`;
+}
+
+function pasangReport() {
+  const b = $("#buat");
+  if (b)
+    b.onclick = () => {
+      b.textContent = "Membuat report…";
+      jalan(async () => {
+        try {
+          D = await apiBulan("/proses", { method: "POST" });
+          daftar = await api("bulan");
+          tergambar = null; // putar animasi hasil
+          kabar("Report selesai dibuat.");
+        } finally {
+          b.textContent = "Buat report";
+        }
+      }, b);
+    };
+  $$("[data-b]").forEach(
+    (x) =>
+      (x.onclick = () =>
+        x.dataset.b != D.bulan &&
+        jalan(async () => {
+          await buka(x.dataset.b);
+          langkah = 3;
+        })),
+  );
+}
+
+/* ===================== kamus ===================== */
+function htmlKamus() {
+  const berlaku = (r) => r.model || (r.jenis == "MODEL LPD" ? "nama model di LPD" : "nama model di daily");
+  return `${kepala("Kamus nama", "Dipakai untuk semua bulan. Kalau ada yang salah, hapus barisnya, lalu sistem akan menanyakannya lagi.", `<div class="baris"><a class="tombol" href="api/kamus.xlsx">${ikon("unduh", 18)}Unduh Excel</a><button id="kembali">Kembali</button></div>`)}
+  <section class="panel tumpuk"><div class="baris jarak"><h2>${K.nama.length} nama</h2>${K.nama.length > 5 ? `<input type="search" id="carinama" placeholder="Cari nama atau model" aria-label="Cari nama atau model">` : ""}</div>
+    ${K.nama.length ? `<div class="gulir"><table class="daftar" id="tabelnama"><thead><tr><th>Nama di file</th><th>Artinya</th><th>Berlaku di model</th><th></th></tr></thead><tbody>${K.nama
+      .map((r) => `<tr ${cari(r.nama, r.padanan, berlaku(r))}><td>${esc(r.nama)}</td><td>${r.ok == "OK" ? esc(r.padanan) : '<span class="cap">diabaikan</span>'}</td><td>${esc(berlaku(r))}</td><td class="aksi"><button class="t" data-idnama="${esc(r.id)}">Hapus</button></td></tr>`)
+      .join("")}</tbody></table><p class="kosong" id="takada" hidden>Tidak ada yang cocok.</p></div>` : '<p class="kosong">Belum ada. Terisi sendiri saat Anda menjawab di langkah Nama.</p>'}</section>
+  <section class="panel tumpuk"><h2>${K.model.length} model yang komponennya diisi lewat aplikasi</h2>
+    ${K.model.length ? `<div class="gulir"><table class="daftar"><thead><tr><th>Model</th><th>Sumber</th><th class="n">Komponen</th><th></th></tr></thead><tbody>${K.model
+      .map((r) => `<tr><td>${esc(r.model)}</td><td>${esc(r.sumber)}</td><td class="n">${r.jumlah}</td><td class="aksi"><button class="t" data-hapusmodel="${esc(r.model)}">Hapus</button></td></tr>`)
+      .join("")}</tbody></table></div>` : '<p class="kosong">Belum ada.</p>'}</section>`;
+}
+
+function pasangKamus() {
+  const hapus = (data) => async () => {
+    K = await api("kamus/hapus", { data });
+    D = await apiBulan();
+    kabar("Dihapus dari kamus.");
+  };
+  $$("[data-idnama]").forEach((b) => perluYakin(b, hapus({ id: b.dataset.idnama })));
+  $$("[data-hapusmodel]").forEach((b) => perluYakin(b, hapus({ model: b.dataset.hapusmodel })));
+  if ($("#carinama")) pasangCari($("#carinama"), $$("#tabelnama tbody tr"), $("#takada"));
+  $("#kembali").onclick = () => {
+    langkah = null;
+    gambar();
+  };
+}
+
+/* ===================== mulai ===================== */
+addEventListener("hashchange", () => {
+  const b = location.hash.slice(1);
+  if (D && b != D.bulan) jalan(() => buka(b));
+});
+mulai().catch((e) => {
+  if (!$(".masuk")) app.innerHTML = `<main><div class="isi">${pesan(esc(e.message), "salah")}</div></main>`;
+});

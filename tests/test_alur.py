@@ -8,8 +8,10 @@ import zipfile
 import openpyxl
 import pytest
 
+from auto_cutting.konfigurasi import Konfigurasi
 from auto_cutting.pembaca import baca_file, baca_pfc
 from auto_cutting.pembersihan import bersihkan_daily
+from auto_cutting.web import buat_aplikasi
 from contoh import BULAN
 
 API = f"/api/bulan/{BULAN}"
@@ -51,6 +53,14 @@ def test_wajib_masuk_dan_header(app):
     assert c.get(API).status_code == 401
     assert c.post("/api/masuk", json={"password": "uji"}).status_code == 403
     assert c.post("/api/masuk", json={"password": "x"}, headers=HEADER).status_code == 400
+
+
+def test_kunci_sesi_bukan_teks_tetap_jalan(tmp_path):
+    kunci = tmp_path / "kunci_sesi.txt"
+    kunci.write_bytes(b"\x9b\x00\xff\x81acak")
+    k = Klien(buat_aplikasi(Konfigurasi(data_dir=str(tmp_path), password="uji")))
+    assert k.c.get(API).status_code == 200
+    assert kunci.read_bytes() == b"\x9b\x00\xff\x81acak"
 
 
 def test_halaman_tanpa_cdn(app):

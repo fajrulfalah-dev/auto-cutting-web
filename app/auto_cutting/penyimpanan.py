@@ -1,6 +1,7 @@
 """Penyimpanan berbasis file: status per bulan, kamus nama, dan komponen model baru."""
 
 import json
+import logging
 import os
 import re
 import threading
@@ -11,6 +12,7 @@ from .galat import TidakDitemukan
 from .nama import kunci
 from .report import ringkas_report
 
+log = logging.getLogger(__name__)
 KOLOM_KAMUS = ("jenis", "model", "nama", "padanan", "ok", "contoh")
 
 
@@ -89,17 +91,22 @@ class Penyimpanan:
         os.makedirs(os.path.join(data_dir, "bulan"), exist_ok=True)
 
     def rahasia(self, nama: str, buat: Callable[[], str]) -> str:
-        """Isi file rahasia, dibuat sekali kalau belum ada."""
+        """Isi file rahasia, dibuat sekali kalau belum ada. File yang sudah ada tidak pernah ditimpa."""
         path = os.path.join(self.dir, nama)
         if not os.path.exists(path):
-            with open(path, "w") as f:
+            with open(path, "w", encoding="utf-8") as f:
                 f.write(buat())
             try:
                 os.chmod(path, 0o600)
             except OSError:
                 pass
-        with open(path) as f:
-            return f.read().strip()
+        with open(path, "rb") as f:
+            isi = f.read()
+        try:
+            return isi.decode("utf-8").strip()
+        except UnicodeDecodeError:
+            log.warning("%s bukan file teks biasa. Isinya tetap dipakai apa adanya.", nama)
+            return isi.decode("latin-1").strip()  # latin-1 menerima byte apa pun
 
     # ---------- bulan ----------
     def bulan(self, b: str) -> Bulan:

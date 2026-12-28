@@ -31,7 +31,7 @@ Menjalankan `app/server.py` membaca `pengaturan.env` dan membuka folder data. Me
   - `penyimpanan.py`, `pembersihan.py`, `konfigurasi.py`, `galat.py`.
   - `layanan.py`: menggabungkan simpanan dan proses untuk satu bulan.
   - `web/`: `buat_aplikasi`, keamanan, dan rute per langkah (`file`, `model`, `kamus`, `hasil`).
-- `app/static/`: tampilan, JavaScript polos tanpa build (`index.html`, `app.js`, `gaya.css`).
+- `app/static/`: tampilan, JavaScript polos tanpa build (`index.html`, `app.js`, `gaya.css`, `ikon.svg`). Tiap langkah punya pasangan fungsi `html...` (susun tampilan) dan `pasang...` (pasang kejadian). CSP melarang skrip dan `onclick` di dalam HTML.
 - `tests/`: tes dengan file tiruan dari `contoh.py`.
 - `mulai-windows.bat`, `mulai-linux.sh`, `Dockerfile`, `docker-compose.yml`, `auto-cutting.service`: cara menjalankan.
 
