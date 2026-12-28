@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 rute = Blueprint("file", __name__, url_prefix="/api/bulan")
 
 EXCEL = (".xlsx", ".xlsm")
+HASIL_BACA = ("jenis", "ket", "galat", "tgl", "luar")
 MAKS_ISI_ZIP = 1000
 MAKS_UKURAN_ZIP = 2 * 1024**3
 _berat = threading.Semaphore(1)  # file besar dibaca satu per satu supaya memori hemat
@@ -119,7 +120,10 @@ def baca(b, i):
         catatan = dict(jenis=None, galat="File tidak bisa dibuka. Mungkin rusak atau berpassword.")
     with simpanan().kunci:
         B = simpanan().bulan(b)
-        B.file(i).update(catatan)
+        x = B.file(i)
+        for k in HASIL_BACA:  # jangan sisakan hasil baca sebelumnya
+            x.pop(k, None)
+        x.update(catatan)
         B.simpan()
     return jsonify(catatan)
 

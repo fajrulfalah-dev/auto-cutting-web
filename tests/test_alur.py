@@ -185,6 +185,17 @@ def test_nama_sheet_data_cutting_berakhiran(tmp_path):
     assert sm["T17"].value == "='Data Cutting-UP'!B10"
 
 
+def test_baca_ulang_menghapus_pesan_gagal_lama(app, berkas):
+    k = Klien(app)
+    k.unggah(berkas["report"])
+    B = app.extensions["auto_cutting"].simpanan.bulan(BULAN)
+    B.s["file"][0].update(jenis=None, galat="gagal")
+    B.simpan()
+    k.post(f"{API}/baca/{B.s['file'][0]['id']}")
+    x = k.lihat()["file"][0]
+    assert x["jenis"] == "REPORT" and x["galat"] is None
+
+
 def test_report_asli_dan_grafik_utuh(app, selesai, berkas):
     asli = pathlib.Path(berkas["report"]).read_bytes()
     B = app.extensions["auto_cutting"].simpanan.bulan(BULAN)

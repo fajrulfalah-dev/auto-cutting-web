@@ -296,7 +296,9 @@ const cari = (...t) => `data-cari="${esc(t.join(" ").toLowerCase())}"`;
 
 /* ===================== 1. file ===================== */
 const JENIS = { LPD: "LPD", REPORT: "Report acuan", PADANAN: "Padanan nama" };
-const namaJenis = (x) => (x.galat ? "Tidak terbaca" : !x.jenis ? "Belum dibaca" : JENIS[x.jenis] || "Gedung " + x.jenis);
+/** Gagal dibaca. Kalau jenisnya sudah dikenali, pesan gagal yang lama tidak berlaku lagi. */
+const gagal = (x) => x.galat && !x.jenis;
+const namaJenis = (x) => (gagal(x) ? "Tidak terbaca" : !x.jenis ? "Belum dibaca" : JENIS[x.jenis] || "Gedung " + x.jenis);
 
 function rentang(t) {
   if (!t?.length) return "";
@@ -365,8 +367,8 @@ function htmlDaftarFile() {
   if (!jumlah[jenisFile]) jenisFile = "";
   const chip = (j, teks, n) => `<button data-j="${esc(j)}" aria-pressed="${j == jenisFile}">${esc(teks)} <span>${n}</span></button>`;
   const isi = (x) => `<tr data-jenis="${esc(namaJenis(x))}">
-    <td class="putus">${esc(x.nama)}${x.galat ? `<br><span class="kecil" style="color:var(--salah)">${esc(x.galat)}</span>` : ""}${x.asli_dihapus ? '<br><span class="kecil redup">Excel asli sudah dihapus, datanya tetap dipakai</span>' : ""}</td>
-    <td><span class="cap ${x.galat ? "salah" : x.jenis ? "" : "awas"}">${esc(namaJenis(x))}</span></td>
+    <td class="putus">${esc(x.nama)}${gagal(x) ? `<br><span class="kecil" style="color:var(--salah)">${esc(x.galat)}</span>` : ""}${x.asli_dihapus ? '<br><span class="kecil redup">Excel asli sudah dihapus, datanya tetap dipakai</span>' : ""}</td>
+    <td><span class="cap ${gagal(x) ? "salah" : x.jenis ? "" : "awas"}">${esc(namaJenis(x))}</span></td>
     <td>${rentang(x.tgl)}${x.luar ? ' <span class="cap awas">di luar bulan ini</span>' : ""}</td>
     <td class="redup">${esc(x.ket || "")}</td><td class="kecil redup" style="white-space:nowrap">${waktu(x.waktu)}</td>
     <td class="aksi">${x.asli_dihapus ? "" : `<button class="t" data-baca="${x.id}">${x.jenis || x.galat ? "Baca ulang" : "Baca"}</button>`}<button class="t" data-hapus="${x.id}" aria-label="Hapus ${esc(x.nama)}">Hapus</button></td></tr>`;
