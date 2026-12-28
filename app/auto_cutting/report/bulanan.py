@@ -6,7 +6,7 @@ import zipfile
 
 from lxml import etree
 
-from ..nama import kosong, teks
+from ..nama import kosong, sheet_data_cutting, teks
 from .lembar_xml import RID, Lembar, Q, kol, nkol
 
 NAMA_BULAN = [
@@ -63,7 +63,11 @@ class Report:
             g = f.find(".//" + Q + "fgColor")
             isi.append(g.get("rgb") if g is not None and g.get("rgb") else "")
         self.warna = [isi[int(x.get("fillId", 0))] for x in st.find(Q + "cellXfs")]
-        self.dc = Lembar(self, "Data Cutting", self.path["Data Cutting"])
+        nama_dc = sheet_data_cutting(self.path)
+        if nama_dc is None:
+            raise ValueError("Report bulanan harus punya sheet Data Cutting.")
+        self.dc = Lembar(self, nama_dc, self.path[nama_dc])
+        self.rujuk_dc = f"'{nama_dc}'!"  # awalan rujukan di rumus sheet lain
         self.sm = Lembar(self, "Summary", self.path["Summary"]) if "Summary" in self.path else None
         self.am = (
             Lembar(self, "ALL Monthly", self.path["ALL Monthly"]) if "ALL Monthly" in self.path else None
@@ -362,14 +366,14 @@ class Report:
             if e is not None:
                 e.set("ref", naik(e.get("ref")))
         for d in self.wb.iter(Q + "definedName"):
-            if d.text and "'Data Cutting'!" in d.text:
+            if d.text and self.rujuk_dc in d.text:
                 d.text = ":".join(
                     naik(p) if i else naik(p, r"(?<=!)") for i, p in enumerate(d.text.split(":"))
                 )
         if self.sm is not None:
             S = self.sm
             for f in S.x.iter(Q + "f"):
-                if f.text and "'Data Cutting'!" in f.text:
+                if f.text and self.rujuk_dc in f.text:
                     f.text = naik(f.text, r"(?<=!)")
             ada = [
                 int(re.search(r"\d+", c.get("r"))[0])
@@ -385,8 +389,8 @@ class Report:
                 if u:
                     S.set(f"U{z + 1}")
                 for i in range(n):
-                    S.set(f"T{z + 1 + i}", "", f"'Data Cutting'!B{gt + i}", g1)
-                    S.set(f"U{z + 1 + i}", 0, f"'Data Cutting'!C{gt + i}", g2)
+                    S.set(f"T{z + 1 + i}", "", f"{self.rujuk_dc}B{gt + i}", g1)
+                    S.set(f"U{z + 1 + i}", 0, f"{self.rujuk_dc}C{gt + i}", g2)
                 if u:
                     S.set(f"U{z + 1 + n}", 0, u, gu)
                 for c in S.x.iter(Q + "conditionalFormatting"):
@@ -516,7 +520,11 @@ class Report:
             for row in self.sm.sd:
                 for c in list(row):
                     f = c.find(Q + "f")
-                    q = re.fullmatch(r"'Data Cutting'!([BC])(\d+)", f.text or "") if f is not None else None
+                    q = (
+                        re.fullmatch(re.escape(self.rujuk_dc) + r"([BC])(\d+)", f.text or "")
+                        if f is not None
+                        else None
+                    )
                     if q:
                         x = D.nilai(q[1] + q[2])
                         self.sm.hasil(c.get("r"), 0 if x is None else x)

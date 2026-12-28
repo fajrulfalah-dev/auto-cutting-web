@@ -3,7 +3,7 @@
 import openpyxl
 from openpyxl import Workbook
 
-from ..nama import teks
+from ..nama import sheet_data_cutting, teks
 from ..report.acuan import ringkas_report
 from .daily import baca_daily
 from .lpd import baca_lpd
@@ -15,7 +15,7 @@ def kenali(wb: Workbook) -> str | None:
     n = {s.strip().upper(): s for s in wb.sheetnames}
     if "PO DETAILS" in n:
         return "LPD"
-    if "DATA CUTTING" in n:
+    if sheet_data_cutting(wb.sheetnames):
         return "REPORT"
     if "PADANAN" in n:
         return "PADANAN"

@@ -8,9 +8,11 @@ import zipfile
 import openpyxl
 import pytest
 
+import contoh
 from auto_cutting.konfigurasi import Konfigurasi
 from auto_cutting.pembaca import baca_file, baca_pfc
 from auto_cutting.pembersihan import bersihkan_daily
+from auto_cutting.report import Report
 from auto_cutting.web import buat_aplikasi
 from contoh import BULAN
 
@@ -167,6 +169,20 @@ def test_data_cutting(selesai):
     assert qty["GAZELLE U"] == ("NOT RUNNING", None)
     assert qty[SAMBA] == (None, 200) and qty[LEBAR] == (None, 50)
     assert ws["B12"].value == "GRAND TOTAL" and ws["H12"].value == "=SUM(H6:H11)"
+
+
+def test_nama_sheet_data_cutting_berakhiran(tmp_path):
+    """Sheet "Data Cutting-UP" diterima, dan rujukan di Summary ikut bergeser."""
+    path = contoh.report(tmp_path / "r.xlsx", nama_dc="Data Cutting-UP")
+    assert baca_file(path)["jenis"] == "REPORT"
+    R = Report(path)
+    lpd = {"RUNFALCON 6 M": 10, "MODEL BARU M": 5}
+    R.isi_lpd({"RUNFALCON 6 M": "RUNFALCON 6 M"}, lpd, {"RUNFALCON 6 M": "RUNFALCON 6 M"})
+    R.hitung()
+    R.simpan(tmp_path / "hasil.xlsx")
+    sm = openpyxl.load_workbook(tmp_path / "hasil.xlsx")["Summary"]
+    assert sm["D6"].value == "='Data Cutting-UP'!L12"
+    assert sm["T17"].value == "='Data Cutting-UP'!B10"
 
 
 def test_report_asli_dan_grafik_utuh(app, selesai, berkas):

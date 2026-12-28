@@ -65,7 +65,7 @@ Yang juga tidak dihitung: baris tersembunyi, hasil kosong atau 0, dan tanggal di
 ## Report Excel
 
 - Report diedit langsung di XML-nya (kelas `Lembar` dan `Report`, memakai lxml) supaya format dan grafik utuh. **Jangan buka lalu simpan report dengan openpyxl.** openpyxl hanya untuk membaca input dan membuat file Cek Data dan padanan.
-- Sheet: sheet bulan (blok komponen per model), `Data Cutting`, `Summary`, `ALL Monthly`.
+- Sheet: sheet bulan (blok komponen per model), `Data Cutting`, `Summary`, `ALL Monthly`. Nama sheet boleh berakhiran, misalnya `Data Cutting-UP` (`sheet_data_cutting`).
 - Kolom sheet bulan: C komponen, D pcs, E/F/G Dev, H/I/J IE, K/L/M Actual (urutan OKC/Laser/Manual).
 - Blok baru ditaruh paling bawah supaya baris lama tidak bergeser. Kalau baris `Data Cutting` bertambah, `_geser` menyesuaikan rujukannya.
 - `hitung` menulis ulang hasil rumus supaya angka langsung terlihat. Kalau rumus diubah, `hitung` harus ikut diubah.

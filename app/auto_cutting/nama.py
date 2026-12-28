@@ -154,3 +154,17 @@ def kunci_n(j: str, n: str) -> str:
 def kunci(j: str, m: str, n: str) -> tuple[str, str, str]:
     """Kunci kamus padanan: (jenis, model, nama) yang sudah dinormalkan."""
     return (j, kunci_m(j, m), kunci_n(j, n))
+
+
+def sheet_data_cutting(sheet: Iterable[str]) -> str | None:
+    """Nama asli sheet Data Cutting di report bulanan, atau None.
+
+    Akhiran seperti "Data Cutting-UP" diterima kalau ada sheet Summary atau ALL Monthly,
+    supaya file lain yang kebetulan punya sheet mirip tidak dianggap report.
+    """
+    daftar = {teks(s).upper(): s for s in sheet}
+    if "DATA CUTTING" in daftar:
+        return daftar["DATA CUTTING"]
+    if "SUMMARY" in daftar or "ALL MONTHLY" in daftar:
+        return next((s for n, s in daftar.items() if n.startswith("DATA CUTTING")), None)
+    return None

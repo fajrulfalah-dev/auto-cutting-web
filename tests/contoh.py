@@ -65,7 +65,7 @@ def lpd(path):
     return _simpan(wb, path)
 
 
-def report(path):
+def report(path, nama_dc="Data Cutting"):
     """Report acuan bulan Oktober dengan empat sheet dan satu grafik."""
     wb = openpyxl.Workbook()
     bl = wb.active
@@ -106,7 +106,7 @@ def report(path):
         f"E6:M{n - 1}", FormulaRule(formula=['NOT(ISERROR(SEARCH("x",E6)))'], fill=HIJAU_MUDA)
     )
 
-    dc = wb.create_sheet("Data Cutting")
+    dc = wb.create_sheet(nama_dc)
     dc["B4"], dc["C5"], dc["H4"] = "MODEL NAME", "October", "QTY"
     n = 6
     for nama, qty in [
@@ -137,13 +137,13 @@ def report(path):
     sm["D4"] = "Oct"
     sm["C5"], sm["C6"], sm["C7"] = "Dev", "IE", "Actual"
     sm["D5"], sm["D6"], sm["D7"] = (
-        "='Data Cutting'!J6",
-        f"='Data Cutting'!L{n + 1}",
-        f"='Data Cutting'!N{n + 1}",
+        f"='{nama_dc}'!J6",
+        f"='{nama_dc}'!L{n + 1}",
+        f"='{nama_dc}'!N{n + 1}",
     )
     sm["T12"] = "Reduce Cutpiece On October-26"
     for i in range(4):
-        sm[f"T{13 + i}"], sm[f"U{13 + i}"] = f"='Data Cutting'!B{6 + i}", f"='Data Cutting'!C{6 + i}"
+        sm[f"T{13 + i}"], sm[f"U{13 + i}"] = f"='{nama_dc}'!B{6 + i}", f"='{nama_dc}'!C{6 + i}"
     sm["U17"] = "=COUNTA(U13:U16)"
     grafik = BarChart()
     grafik.add_data(Reference(sm, min_col=4, min_row=4, max_row=7), titles_from_data=True)
