@@ -63,7 +63,7 @@ button.memuat::before {
   border: 2px solid currentColor; border-right-color: transparent; animation: putar .7s linear infinite;
 }
 button.memuat svg { display: none; }
-input[type=text], input[type=search], input[type=password], input[type=month], select {
+input[type=text], input[type=search], input[type=password], input[type=month], input[type=number], select {
   min-height: 40px; padding: 7px 12px; max-width: 100%;
   border: 1px solid var(--garis2); border-radius: 9px; background: var(--putih);
 }
@@ -171,6 +171,10 @@ td.aksi { text-align: right; white-space: nowrap; }
 .kal button[aria-pressed=true] { outline: 3px solid var(--ink); outline-offset: 1px; }
 .rinci { padding: 12px 15px; border-radius: 10px; background: var(--dasar); }
 
+.pilihbar { min-height: 34px; gap: 14px; }
+.pilihbar label { display: inline-flex; align-items: center; gap: 8px; padding-left: 10px; cursor: pointer; }
+.pilihbar [data-hapuspilih]:not(:disabled) { color: var(--salah); }
+
 /* ---------- 2. model ---------- */
 .dua { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 20px; align-items: start; }
 .pilihmodel { padding: 10px; display: grid; gap: 2px; max-height: 70vh; overflow-y: auto; }
@@ -182,6 +186,10 @@ td.aksi { text-align: right; white-space: nowrap; }
 .tab { display: flex; gap: 4px; padding: 4px; border-radius: 11px; background: var(--dasar); }
 .tab button { flex: 1; min-height: 36px; padding: 6px 10px; border: 0; background: none; border-radius: 8px; white-space: normal; }
 .tab button[aria-pressed=true] { background: var(--putih); font-weight: 600; box-shadow: var(--bayang); }
+
+.sunting td { padding: 5px 8px; }
+.sunting input[type=text] { width: 100%; min-width: 180px; }
+.sunting input[type=number] { width: 72px; }
 
 /* ---------- 3. nama ---------- */
 .tanya { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 24px; }

@@ -13,7 +13,7 @@ Menjalankan `app/server.py` membaca `pengaturan.env` dan membuka folder data. Me
 - **Mesin:** OKC = Comelz, EMMA, GBOS, Winwings. Prioritas Actual: OKC, lalu Laser, sisanya Manual.
 - **Tanda x:** pernah jalan sekali di mesin itu = x, berapa pun qty-nya.
 - **Daily:** Gedung A, C, D, E, H, formatnya beda-beda. Gedung E Comelz tanpa qty, jadi tercantum = jalan. Sheet tersembunyi = tidak jalan.
-- **Dev** model baru diambil dari PFC, setelah itu tetap. **IE** tidak diubah.
+- **Dev** model baru diambil dari PFC, setelah itu tetap. Pengguna boleh menyunting komponen model baru (nama, pcs, Dev, tambah, hapus) selama modelnya belum ada di report acuan. **IE** tidak diubah.
 - **WIDE dan EXTRA WIDE** adalah model terpisah, jangan digabung dengan model reguler.
 - **Report asli tidak boleh ditimpa.** Format dan grafiknya harus tetap utuh di report hasil.
 - **Tampilan berbahasa Indonesia, tanpa CDN**, karena server bisa tanpa internet. Semua aset harus ada di `app/static/`.
@@ -53,10 +53,10 @@ Pasang `requirements-dev.txt`, lalu dari root: `python -m pytest`, `python -m bl
 | Sumber | Yang dibaca |
 |---|---|
 | LPD | Sheet `PO Details`, qty dijumlah per `MODEL NAME` |
-| PFC | PDF, halaman `Cutting Die Specification`, mesin di bawah tulisan `Cutt. Machine` atau `Cutting Machine`. PDF hasil scan ditolak |
+| PFC | PDF, halaman `Cutting Die Specification`, mesin di bawah tulisan `Cutt. Machine`, `Cutt Machine`, atau `Cutting Machine`. Judul kotak bisa terpisah (`12` lalu `Collar Lining`) atau menyatu (`12-Collar Lining`). Kalau tidak ada tabel daftar komponen, tiap kotak dibaca sendiri (`pfc_kotak.py`). PDF hasil scan ditolak |
 | Daily A | Semua sheet berawalan `COM LAS` |
-| Daily C | `COMELZ&LASER` dan sheet berawalan `GBOS` |
-| Daily D | `COMELZ A`, `COMELZ B`, dan `DATA` (Laser dan OKC selain Comelz) |
+| Daily C | `COMELZ&LASER` dan sheet berawalan `GBOS`; spasi dan tanda baca diabaikan (`COMELZ LASER`, `G BOS`) |
+| Daily D | `COMELZ A`, `COMELZ B`, dan `DATA` (Laser dan OKC selain Comelz). Tanpa isi di `COMELZ A`/`B`, Comelz juga dari `DATA`. Hari tanpa OKC dan Laser tetap diterima |
 | Daily E | `COMELZ` dan `LASER` |
 | Daily H | `COMELZ`, mesin EMMA dikenali dari kolom B |
 
@@ -73,8 +73,9 @@ Yang juga tidak dihitung: baris tersembunyi, hasil kosong atau 0, dan tanggal di
 ## Penyimpanan (folder data)
 
 - `kamus.json` (padanan nama) dan `model_baru.json` (komponen model baru) berlaku untuk semua bulan.
-- `bulan/YYYY-MM/`: `status.json`, `file/` (unggahan asli), `baca/` (hasil baca), `pfc/`, `hasil/`.
+- `bulan/YYYY-MM/`: `status.json`, `file/sudah_terbaca/` dan `file/belum_terbaca/` (unggahan asli, lokasinya lewat `path_asli`), `baca/` (hasil baca), `pfc/`, `hasil/`.
 - Perubahan data dilakukan di dalam `Penyimpanan.kunci`, dan JSON ditulis lewat `tulis_json` (atomik). Hanya boleh satu proses server per folder data.
+- Duplikat tidak disimpan (`_buang_duplikat` di `web/file.py`): isi file sama, atau data LPD/daily hasil bacanya sama. File bernama sama dengan data berbeda tetap disimpan. PFC disimpan dengan nama md5 isinya.
 - Excel daily asli dihapus otomatis sesuai `HAPUS_DAILY_HARI`; hasil bacanya tetap disimpan.
 
 ## Kebiasaan kode

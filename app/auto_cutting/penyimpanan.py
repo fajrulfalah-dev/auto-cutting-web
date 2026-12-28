@@ -13,6 +13,7 @@ from .nama import kunci
 from .report import ringkas_report
 
 log = logging.getLogger(__name__)
+BELUM, SUDAH = "belum_terbaca", "sudah_terbaca"  # folder file unggahan di file/
 KOLOM_KAMUS = ("jenis", "model", "nama", "padanan", "ok", "contoh")
 
 
@@ -65,8 +66,27 @@ class Bulan:
         return x
 
     def path_asli(self, x: dict) -> str:
-        """Path file asli yang diunggah."""
-        return self.p("file", x["id"] + x["ext"])
+        """Path file asli yang diunggah, di mana pun letaknya sekarang."""
+        nama = x["id"] + x["ext"]
+        tujuan = self._tujuan(x)
+        # file bisa belum pindah: masih di file/ (versi lama) atau sedang dipakai saat mau dipindah
+        calon = (tujuan, self.p("file", BELUM, nama), self.p("file", SUDAH, nama), self.p("file", nama))
+        return next((p for p in calon if os.path.exists(p)), tujuan)
+
+    def _tujuan(self, x: dict) -> str:
+        """Tempat seharusnya file asli: dipisah antara yang sudah dan belum terbaca."""
+        return self.p("file", SUDAH if x.get("jenis") else BELUM, x["id"] + x["ext"])
+
+    def rapikan(self, x: dict) -> None:
+        """Pindahkan file asli ke folder yang sesuai. Isinya tidak berubah."""
+        asal, tujuan = self.path_asli(x), self._tujuan(x)
+        if asal == tujuan or not os.path.exists(asal):
+            return
+        try:
+            os.makedirs(os.path.dirname(tujuan), exist_ok=True)
+            os.replace(asal, tujuan)
+        except OSError as e:  # sedang dipakai program lain; tetap terbaca dari tempat lama
+            log.warning("File %s belum bisa dipindah: %s", x["id"], e)
 
     def path_baca(self, x: dict) -> str:
         """Path hasil baca file."""
@@ -116,6 +136,17 @@ class Penyimpanan:
         """Bulan yang punya data, terbaru dulu."""
         isi = os.listdir(os.path.join(self.dir, "bulan"))
         return sorted((d for d in isi if re.fullmatch(r"20\d{2}-\d{2}", d)), reverse=True)
+
+    def rapikan_file(self) -> None:
+        """Pisahkan file unggahan semua bulan ke folder sudah dan belum terbaca."""
+        for b in self.semua_bulan():
+            try:
+                with self.kunci:
+                    B = self.bulan(b)
+                    for x in B.s["file"]:
+                        B.rapikan(x)
+            except (OSError, ValueError, LookupError):
+                log.exception("File bulan %s gagal dirapikan.", b)
 
     def acuan(self, B: Bulan) -> tuple[str | None, dict | None, str | None]:
         """Report acuan: (path, ringkasan, keterangan).

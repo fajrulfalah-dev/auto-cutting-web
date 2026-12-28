@@ -9,12 +9,13 @@ import threading
 import uuid
 import zipfile
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, abort, jsonify, request
 
+from ..aturan import GEDUNG
 from ..galat import Salah
 from ..pembaca import baca_file
 from ..pembersihan import bersihkan_memori
-from ..penyimpanan import tulis_json
+from ..penyimpanan import Bulan, tulis_json
 from .konteks import simpanan, tampil
 
 log = logging.getLogger(__name__)
@@ -22,6 +23,7 @@ rute = Blueprint("file", __name__, url_prefix="/api/bulan")
 
 EXCEL = (".xlsx", ".xlsm")
 HASIL_BACA = ("jenis", "ket", "galat", "tgl", "luar")
+TAK_TERBUKA = "File tidak bisa dibuka. Mungkin rusak atau berpassword."
 MAKS_ISI_ZIP = 1000
 MAKS_UKURAN_ZIP = 2 * 1024**3
 _berat = threading.Semaphore(1)  # file besar dibaca satu per satu supaya memori hemat
@@ -43,7 +45,6 @@ def lihat(b):
 
 @rute.post("/<b>/unggah")
 def unggah(b):
-    os.makedirs(simpanan().bulan(b).p("file"), exist_ok=True)
     baru, tolak = [], []
     for f in request.files.getlist("file"):
         if (f.filename or "").lower().endswith(".zip"):
@@ -90,10 +91,13 @@ def _terima(b: str, nama: str, isi: bytes, baru: list, tolak: list) -> None:
             tolak.append(f'{nama}: isinya sama persis dengan {sama["nama"]}.')
             return
         i = uuid.uuid4().hex
-        with open(B.p("file", i + ext), "wb") as f:
-            f.write(isi)
         waktu = dt.datetime.now().isoformat(timespec="seconds")
-        B.s["file"].append(dict(id=i, nama=nama, ext=ext, md5=md5, jenis=None, waktu=waktu))
+        x = dict(id=i, nama=nama, ext=ext, md5=md5, jenis=None, waktu=waktu)
+        path = B.path_asli(x)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(isi)
+        B.s["file"].append(x)
         B.simpan()
     baru.append(dict(id=i, nama=nama))
 
@@ -117,7 +121,7 @@ def baca(b, i):
         catatan = dict(jenis=None, galat=str(e))
     except Exception:
         log.exception("File %s gagal dibaca.", i)
-        catatan = dict(jenis=None, galat="File tidak bisa dibuka. Mungkin rusak atau berpassword.")
+        catatan = dict(jenis=None, galat=TAK_TERBUKA)
     with simpanan().kunci:
         B = simpanan().bulan(b)
         x = B.file(i)
@@ -125,7 +129,39 @@ def baca(b, i):
             x.pop(k, None)
         x.update(catatan)
         B.simpan()
-    return jsonify(catatan)
+        B.rapikan(x)
+        return jsonify(**catatan, **_buang_duplikat(B, x))
+
+
+def _buang_duplikat(B: Bulan, x: dict) -> dict:
+    """Setelah x dibaca, hapus duplikatnya. Yang datanya berbeda tidak pernah dihapus.
+
+    duplikat: datanya sama dengan file yang diunggah lebih dulu, jadi yang belakangan dibuang.
+    diganti: file lama bernama sama yang tidak bisa dibuka (terenkripsi), karena x sudah terbaca.
+    """
+    isi = {"LPD": "lpd", **dict.fromkeys(GEDUNG, "baris")}.get(x["jenis"])
+    data = (B.isi(x) or {}).get(isi) if isi else None
+    if isi == "baris" and not any(y["mesin"] for y in data or []):
+        data = None  # daily tanpa auto cutting: shift 1 dan 2 terlihat sama, padahal bukan duplikat
+    sama = [
+        y
+        for y in B.s["file"]
+        if data and y.get("jenis") == x["jenis"] and (y is x or (B.isi(y) or {}).get(isi) == data)
+    ]
+    urutan = B.s["file"].index(x)
+    rusak = [
+        y
+        for y in B.s["file"][:urutan]
+        if x["jenis"] and y.get("galat") == TAK_TERBUKA and y["nama"].lower() == x["nama"].lower()
+    ]
+    catatan = {}
+    if len(sama) > 1:
+        catatan["duplikat"] = dict(asli=sama[0]["nama"], dibuang=[y["nama"] for y in sama[1:]])
+    if rusak:
+        catatan["diganti"] = [y["nama"] for y in rusak]
+    if catatan:
+        _hapus(B, sama[1:] + rusak)
+    return catatan
 
 
 def _catat_isi(b: str, d: dict) -> dict:
@@ -143,17 +179,52 @@ def _catat_isi(b: str, d: dict) -> dict:
         return dict(jenis=jenis, ket=f"{n} nama masuk ke kamus")
     tgl = sorted({y["tgl"] for y in d["baris"] if y["tgl"]})
     luar = bool(tgl) and not any(t.startswith(b) for t in tgl)
-    return dict(jenis=jenis, tgl=tgl, ket=f'{len(d["baris"])} baris', luar=luar)
+    n = sum(bool(y["mesin"]) for y in d["baris"])
+    return dict(jenis=jenis, tgl=tgl, ket=f"{n} baris" if n else "Tidak ada OKC atau Laser", luar=luar)
 
 
 @rute.delete("/<b>/file/<i>")
 def hapus_file(b, i):
     with simpanan().kunci:
         B = simpanan().bulan(b)
-        x = B.file(i)
-        B.s["file"].remove(x)
-        B.simpan()
-        for path in (B.path_asli(x), B.path_baca(x)):
-            if os.path.exists(path):
-                os.remove(path)
+        file = [B.file(i)]
+        _pastikan_terhapus(file, _hapus(B, file))
         return tampil(B)
+
+
+@rute.post("/<b>/hapus")
+def hapus_banyak(b):
+    """Hapus beberapa file sekaligus. File yang sudah tidak ada dilewati."""
+    pilihan = request.get_json().get("id")
+    if not isinstance(pilihan, list):
+        abort(400)
+    with simpanan().kunci:
+        B = simpanan().bulan(b)
+        file = [x for x in B.s["file"] if x["id"] in pilihan]
+        _pastikan_terhapus(file, _hapus(B, file))
+        return tampil(B)
+
+
+def _hapus(B: Bulan, file: list[dict]) -> list[str]:
+    """Hapus file asli, hasil baca, dan catatannya. Hasil: nama yang gagal karena sedang dipakai."""
+    gagal = []
+    for x in file:
+        try:
+            for path in (B.path_asli(x), B.path_baca(x)):
+                if os.path.exists(path):
+                    os.remove(path)
+        except OSError:
+            log.exception("File %s gagal dihapus.", x["id"])
+            gagal.append(x["nama"])
+            continue
+        B.s["file"].remove(x)
+    B.simpan()
+    return gagal
+
+
+def _pastikan_terhapus(file: list[dict], gagal: list[str]) -> None:
+    if gagal:
+        raise Salah(
+            f"{len(file) - len(gagal)} file terhapus, {len(gagal)} gagal karena sedang dipakai: "
+            f"{', '.join(gagal[:3])}{' dan lainnya' if len(gagal) > 3 else ''}. Coba lagi sebentar."
+        )

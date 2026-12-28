@@ -271,6 +271,107 @@ def pfc(path, judul_mesin="CUTT. MACHINE"):
     return str(path)
 
 
+def pfc_gabung(
+    path,
+    geser_judul=0,
+    spasi=12,
+    huruf=8,
+    judul=None,
+    label="Cutting Machine",
+    pemisah="-",
+    lapis="",
+    aneh=None,
+):
+    """PFC dengan judul kotak menyatu ("1- Eyestay Lining"), empat kotak per baris.
+
+    aneh = (label per baris, geser label, geser mesin) khusus untuk kotak nomor 2.
+    """
+    pdf = pymupdf.open()
+    hal = pdf.new_page(width=840, height=800)
+    tulis = lambda x, y, t: hal.insert_text((x, y), t, fontsize=huruf)
+    tulis(50, 40, "CUTTING DIE SPECIFICATION")
+    tulis(100, 60, "COMPONENT NAME")
+    tulis(300, 60, "PIECE")
+    umum = ["Traveling (Atom)", "Side Arm (Beam)"]
+    komp = [
+        ("Eyestay Lining", [*umum, "Comelz"]),
+        ("Tongue", [*umum, "Win Wings"]),
+        ("3 Stripes Lat/Med", [*umum, "Comelz"]),
+        ("Collar Lining", umum),
+        ("Collar Padding", [*umum, "Comelz"]),
+        ("Heel Cap", [*umum, "PT -- CONFIDENTIAL-- don't COPY"]),
+        ("Insole", ["USMC", *umum]),
+    ]
+    for i, (nama, mesin) in enumerate(komp, 1):
+        tulis(60, 60 + 20 * i, str(i))
+        tulis(100, 60 + 20 * i, nama)
+        tulis(305, 60 + 20 * i, "2")
+        x = 40 + 200 * ((i - 1) % 4)
+        y = 260 + 200 * ((i - 1) // 4)
+        bawaan = f"{i}{pemisah} {nama}" if i == 1 else f"{i}{pemisah}{nama}"
+        tulis(x + geser_judul, y, (judul or {}).get(i, bawaan))
+        labelnya, geser_label, geser_mesin = aneh if aneh and i == 2 else ([label], 0, 0)
+        for n, bagian in enumerate(labelnya):
+            tulis(x + 5 + geser_label, y + 80 - 9 * (len(labelnya) - 1 - n), bagian)
+        tulis(x + 110, y + 80, "Max. Layer")
+        for n, m in enumerate(mesin, 1):
+            tulis(x + 5 + geser_mesin, y + 80 + spasi * n, m + lapis)
+            tulis(x + 125, y + 80 + spasi * n, "4")
+        tulis(x + 5, y + 180, "Material Per Layer 5 Meter")
+    pdf.save(str(path))
+    return str(path)
+
+
+KOTAK = [  # (nomor, nama per baris, pcs, mesin, cutting dies)
+    (19, ["TONGUE PADDING"], 2, ["TRAVELLING (ATOM)", "SIDEARM (BEAM)", "COMELZ"], "OSC COMELZ"),
+    (20, ["TONGUE OVERLAY", "(FIRST C/D)"], 2, ["THOMPSON", "SWING ARM"], "OSC COMELZ"),
+    (21, ["3 STRIPES LATERAL"], 4, ["TRAVELLING (ATOM)", "LASER"], "OSC"),
+    (22, ["COLLAR LINING"], 2, ["TRAVELLING (ATOM)", "SIDEARM (BEAM)", "COMELZ"], "OSC COMELZ"),
+    (23, ["HEEL CAP LOGO &", "LOGO BACKER"], 1, ["SIDEARM (BEAM)"], "OSC COMELZ"),
+]
+
+
+def pfc_kotak(path, putar=0, nama_di_bawah=False, jarak=60):
+    """PFC tanpa tabel daftar: tiga kotak per baris, label COMPONENT / NAME ditulis dua baris."""
+    pdf = pymupdf.open()
+    hal = pdf.new_page(width=842, height=700)
+
+    def tulis(x, y, t):
+        titik = pymupdf.Point(x, y) * hal.derotation_matrix
+        hal.insert_text(titik, t, fontsize=7, rotate=putar)
+
+    if putar:
+        hal.set_mediabox(pymupdf.Rect(0, 0, 700, 842))
+        hal.set_rotation(putar)
+    for i, (no, nama, pcs, mesin, dies) in enumerate(KOTAK):
+        x, y = 30 + 265 * (i % 3), 60 + 300 * (i // 3)
+        atas = y + 200 if nama_di_bawah else y
+        tulis(x, atas, "COMPONENT")
+        tulis(x + 10, atas + 9, "NAME")
+        tulis(x + 55, atas + 5, str(no))
+        for n, bagian in enumerate(nama):
+            tulis(x + 75, atas + 9 * n + (0 if len(nama) > 1 else 5), bagian)
+        tulis(x + 190, atas, "PIECE")
+        tulis(x + 190, atas + 9, "/PCS")
+        tulis(x + 225, atas + 5, str(pcs))
+        tulis(x, y + 25, "CUTTING DIES")
+        tulis(x + 70, y + 25, dies)
+        tabel = y + jarak
+        tulis(x, tabel - 14, "MATERIAL PER LAYER 5 METER")
+        tulis(x + 10, tabel, "CUTT. MACHINE")
+        tulis(x + 100, tabel - 4, "MAX.")
+        tulis(x + 98, tabel + 5, "LAYER")
+        for n, m in enumerate(mesin, 1):
+            tulis(x + 5, tabel + 5 + 12 * n, m)
+            tulis(x + 107, tabel + 5 + 12 * n, "4")
+        tulis(x + 5, tabel + 90, "6 6T 7 7T 8 8T")
+    tulis(30, 670, "CUTTING DIES NAME : RUNFALCON 6.5 EXTRA WIDE WR M")
+    tulis(400, 670, "PAGE : 4 - 3")
+    tulis(600, 670, "Cutting Die Specification (3)")
+    pdf.save(str(path))
+    return str(path)
+
+
 DAILY = dict(A=daily_a, C=daily_c, D=daily_d, E=daily_e, H=daily_h)
 
 

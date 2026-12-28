@@ -3,9 +3,9 @@
 import openpyxl
 from openpyxl import Workbook
 
-from ..nama import sheet_data_cutting, teks
+from ..nama import padat, sheet_data_cutting, teks
 from ..report.acuan import ringkas_report
-from .daily import baca_daily
+from .daily import KOLOM_DATA, SHEET_C, baca_daily
 from .lpd import baca_lpd
 from .padanan import baca_padanan
 
@@ -21,7 +21,7 @@ def kenali(wb: Workbook) -> str | None:
         return "PADANAN"
     if any(s.startswith("COM LAS") for s in n):
         return "A"
-    if "COMELZ&LASER" in n:
+    if any(padat(s) == SHEET_C for s in n):
         return "C"
     if "COMELZ A" in n:
         return "D"
@@ -35,7 +35,28 @@ def kenali(wb: Workbook) -> str | None:
             return "H"
         if "LAPORAN HASIL POTONG MESIN COMELZ" in isi:
             return "E"
+    if "DATA" in n:  # Gedung D tanpa sheet COMELZ A
+        ws = wb[n["DATA"]]
+        ws.reset_dimensions()
+        judul = {teks(v).upper() for row in ws.iter_rows(max_row=1, values_only=True) for v in row}
+        if KOLOM_DATA <= judul:
+            return "D"
     return None
+
+
+def _sebab_tidak_dikenali(wb: Workbook) -> str:
+    """Pesan yang menyebut sheet di file itu, supaya pengguna tahu apa yang berbeda."""
+    nama = [s.strip() for s in wb.sheetnames]
+    if "COMELZ" in (s.upper() for s in nama):
+        return (
+            "Sheet COMELZ ada, tetapi gedungnya tidak dikenali. Tiga baris pertamanya harus memuat "
+            '"BUILDING H" (Gedung H) atau "LAPORAN HASIL POTONG MESIN COMELZ" (Gedung E).'
+        )
+    daftar = ", ".join(nama[:15]) + (f", dan {len(nama) - 15} lainnya" if len(nama) > 15 else "")
+    return (
+        "File bisa dibuka, tetapi nama sheet-nya tidak cocok dengan LPD, report bulanan, "
+        f"daily Gedung A/C/D/E/H, atau padanan nama. Sheet di file ini: {daftar}."
+    )
 
 
 def baca_file(path: str) -> dict:
@@ -44,9 +65,7 @@ def baca_file(path: str) -> dict:
     try:
         jn = kenali(wb)
         if jn is None:
-            raise ValueError(
-                "Jenis file tidak dikenali. Yang bisa dibaca: LPD, report bulanan, daily Gedung A/C/D/E/H, dan padanan nama."
-            )
+            raise ValueError(_sebab_tidak_dikenali(wb))
         if jn == "LPD":
             q = {k: v for k, v in baca_lpd(wb).items() if v}
             if not q:

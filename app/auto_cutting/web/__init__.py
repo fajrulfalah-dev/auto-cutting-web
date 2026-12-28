@@ -14,6 +14,7 @@ from .konteks import Konteks
 def buat_aplikasi(konfig: Konfigurasi) -> Flask:
     """Buat aplikasi untuk satu folder data. Hanya boleh satu proses per folder data."""
     simpanan = Penyimpanan(konfig.data_dir)
+    simpanan.rapikan_file()
     acak = not konfig.password
     password = konfig.password or simpanan.rahasia("password.txt", lambda: secrets.token_urlsafe(9))
 

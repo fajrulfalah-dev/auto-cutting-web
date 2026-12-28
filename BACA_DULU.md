@@ -28,7 +28,7 @@ Task Scheduler > Create Task > Trigger "At startup" > Action jalankan `mulai-win
 ## Pemakaian tiap bulan
 1. Pilih bulan, unggah LPD dan daily. Daily boleh dicicil setiap hari.
 2. Report acuan: bulan pertama harus diunggah. Setelah itu otomatis memakai hasil bulan sebelumnya di server. Kalau hasil itu Anda ubah lagi di Excel (misalnya mengisi IE), unggah versi yang sudah diubah.
-3. Isi model baru dan nama yang belum dikenal, lalu buat report.
+3. Isi model baru dan nama yang belum dikenal, lalu buat report. Komponen model baru bisa diubah, ditambah, atau dihapus sebelum disimpan maupun sesudahnya lewat tombol Ubah komponen. Setelah itu buat ulang report-nya.
 
 Kalau sudah punya `padanan_nama.xlsx` dari versi Colab, unggah sekali di langkah File. Isinya masuk ke kamus.
 

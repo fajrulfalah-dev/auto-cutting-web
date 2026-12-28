@@ -1,20 +1,22 @@
 """Langkah Model baru: isi komponen dari PFC, samakan, pakai nama lain, atau lewati."""
 
+import hashlib
 import logging
 import os
 import re
-import uuid
 
 from flask import Blueprint, abort, jsonify, request
 
 from ..galat import Salah
 from ..layanan import analisa
-from ..nama import sama_model
+from ..nama import sama_model, teks
 from ..pembaca import baca_pfc
 from ..penyimpanan import Bulan, baca_json, tulis_json
 from .konteks import simpanan, tampil
 
 log = logging.getLogger(__name__)
+DEV = ("OKC", "Laser", "Manual")
+DIUBAH = " (diubah manual)"
 rute = Blueprint("model", __name__, url_prefix="/api/bulan")
 
 
@@ -25,10 +27,13 @@ def pfc(b):
     f = request.files.get("file")
     if not f or not (f.filename or "").lower().endswith(".pdf"):
         raise Salah("Pilih file PDF.")
-    token = uuid.uuid4().hex
+    isi = f.read()
+    token = hashlib.md5(isi).hexdigest()  # PDF yang sama selalu memakai file yang sama
     os.makedirs(B.p("pfc"), exist_ok=True)
     path = B.p("pfc", token + ".pdf")
-    f.save(path)
+    if not os.path.exists(path):
+        with open(path, "wb") as g:
+            g.write(isi)
     try:
         komp = baca_pfc(path)
     except ValueError as e:
@@ -62,6 +67,32 @@ def model(b):
         return tampil(B)
 
 
+def _susun_komponen(kiriman: list, semula: list, ie: list | None) -> tuple[list, list | None]:
+    """Daftar komponen yang disunting pengguna -> (komp, ie).
+
+    Tiap baris membawa `asal`, yaitu nomor barisnya di daftar semula (kosong kalau baris baru),
+    supaya IE tetap menempel di komponennya walaupun baris lain dihapus.
+    """
+    if not isinstance(kiriman, list) or not kiriman:
+        raise Salah("Daftar komponen tidak boleh kosong.")
+    komp, ie_baru = [], []
+    for n, c in enumerate(kiriman, 1):
+        if not isinstance(c, dict):
+            abort(400)
+        nama, pcs, dev, asal = teks(c.get("nama")), str(c.get("pcs", "")), c.get("dev") or None, c.get("asal")
+        if type(asal) is not int or not 0 <= asal < len(semula):
+            asal = None
+        if not nama or len(nama) > 100:
+            raise Salah(f"Baris {n}: isi nama komponen, paling panjang 100 huruf.")
+        if not re.fullmatch(r"[1-9]\d?", pcs):
+            raise Salah(f"Baris {n} ({nama}): pcs harus angka bulat 1 sampai 99.")
+        if dev not in DEV and (dev or asal is None or semula[asal][2]):
+            raise Salah(f"Baris {n} ({nama}): pilih Dev OKC, Laser, atau Manual.")
+        komp.append([nama, int(pcs), dev])
+        ie_baru.append(ie[asal] if ie and asal is not None else None)
+    return komp, ie_baru if any(ie_baru) else None
+
+
 # Setiap aksi mengubah B (status bulan) dan pustaka; penyimpanannya dilakukan di model().
 def _batal(B: Bulan, S: dict, pustaka: dict, m: str, q: dict) -> None:
     pustaka.pop(m, None)
@@ -78,10 +109,27 @@ def _pakai_pfc(B: Bulan, S: dict, pustaka: dict, m: str, q: dict) -> None:
     d = baca_json(B.p("pfc", token + ".json"), None) if re.fullmatch(r"[0-9a-f]{32}", token) else None
     if not d:
         raise Salah("PFC tidak ditemukan. Unggah ulang PDF-nya.")
+    komp, sumber = [c[:3] for c in d["komp"]], "PFC: " + d["nama"]
+    if q.get("komp") is not None:  # daftar yang sudah disunting sebelum disimpan
+        baru, _ = _susun_komponen(q["komp"], komp, None)
+        if baru != komp:
+            komp, sumber = baru, sumber + DIUBAH
     ikut = [y for y in q.get("ikut", []) if y in S["butuh"] or y in S["dilewati"]]
     for x in [m, *ikut]:
-        pustaka[x] = dict(komp=[c[:3] for c in d["komp"]], ie=None, sumber="PFC: " + d["nama"])
+        pustaka[x] = dict(komp=komp, ie=None, sumber=sumber)
         B.batal_lewati(x)
+
+
+def _ubah(B: Bulan, S: dict, pustaka: dict, m: str, q: dict) -> None:
+    """Ubah, tambah, atau hapus komponen model baru yang sudah disimpan. IE tidak berubah."""
+    if m not in S["baru"]:
+        raise Salah("Hanya model baru yang komponennya bisa diubah di sini.")
+    p = pustaka[m]
+    if q.get("semula") != [[a, n, d or ""] for a, n, d in p["komp"]]:
+        raise Salah("Komponen model ini baru saja diubah orang lain. Muat ulang halaman, lalu coba lagi.")
+    komp, ie = _susun_komponen(q.get("komp"), p["komp"], p.get("ie"))
+    if komp != p["komp"]:
+        pustaka[m] = dict(komp=komp, ie=ie, sumber=p["sumber"].removesuffix(DIUBAH) + DIUBAH)
 
 
 def _samakan(B: Bulan, S: dict, pustaka: dict, m: str, q: dict) -> None:
@@ -109,4 +157,4 @@ def _beda_nama(B: Bulan, S: dict, pustaka: dict, m: str, q: dict) -> None:
     simpanan().tambah_kamus([dict(jenis="MODEL LPD", model="", nama=m, padanan=n, ok="OK", contoh="LPD")])
 
 
-AKSI = dict(batal=_batal, lewati=_lewati, pfc=_pakai_pfc, samakan=_samakan, beda=_beda_nama)
+AKSI = dict(batal=_batal, lewati=_lewati, pfc=_pakai_pfc, ubah=_ubah, samakan=_samakan, beda=_beda_nama)

@@ -41,10 +41,12 @@ let sibuk = false;
 let maju = null; // kemajuan unggah {i, n, t}
 let tolak = []; // file yang ditolak saat unggah
 let jenisFile = ""; // saringan daftar file
+const dicentang = new Set(); // id file yang dicentang untuk dihapus
 let sel = null; // kotak kalender terpilih {g, h}
 let modelPilih = null; // model terpilih di langkah Model baru
 let caraIsi = "pfc"; // pfc | samakan | beda
 let pratinjau = null; // hasil baca PFC yang belum disimpan
+let ubahan = null; // komponen model tersimpan yang sedang disunting {semula, komp}
 let saringNama = ""; // "" | saran | tanpa
 
 /* ===================== server ===================== */
@@ -159,8 +161,9 @@ async function mulai() {
 async function buka(b) {
   D = await api("bulan/" + b);
   if (location.hash.slice(1) != b) history.replaceState(null, "", "#" + b);
-  langkah = tergambar = pratinjau = sel = modelPilih = null;
+  langkah = tergambar = pratinjau = ubahan = sel = modelPilih = null;
   tolak = [];
+  dicentang.clear();
   jenisFile = saringNama = "";
 }
 
@@ -296,9 +299,7 @@ const cari = (...t) => `data-cari="${esc(t.join(" ").toLowerCase())}"`;
 
 /* ===================== 1. file ===================== */
 const JENIS = { LPD: "LPD", REPORT: "Report acuan", PADANAN: "Padanan nama" };
-/** Gagal dibaca. Kalau jenisnya sudah dikenali, pesan gagal yang lama tidak berlaku lagi. */
-const gagal = (x) => x.galat && !x.jenis;
-const namaJenis = (x) => (gagal(x) ? "Tidak terbaca" : !x.jenis ? "Belum dibaca" : JENIS[x.jenis] || "Gedung " + x.jenis);
+const namaJenis = (x) => JENIS[x.jenis] || "Gedung " + x.jenis;
 
 function rentang(t) {
   if (!t?.length) return "";
@@ -361,21 +362,44 @@ function htmlRinci() {
     ${f.length ? f.map((x) => `<p class="putus">${esc(x.nama)} <span class="redup">(${esc(x.ket)}, diunggah ${waktu(x.waktu)})</span></p>`).join("") : `<p>Belum ada daily untuk tanggal ini.</p>`}</div>`;
 }
 
+/** File terunggah, dipisah: yang belum terbaca di atas karena perlu ditindaklanjuti. */
 function htmlDaftarFile() {
+  const terbaca = D.file.filter((x) => x.jenis);
+  const belum = D.file.filter((x) => !x.jenis);
+  return (belum.length ? htmlBelumTerbaca(belum) : "") + (terbaca.length ? htmlTerbaca(terbaca) : "");
+}
+
+const centang = (x) => `<td><input type="checkbox" data-centang="${x.id}" ${dicentang.has(x.id) ? "checked" : ""} aria-label="Pilih ${esc(x.nama)}"></td>`;
+const barPilih = () => `<div class="baris pilihbar"><label><input type="checkbox" data-semua>Pilih semua</label><span class="redup" data-jumlah aria-live="polite"></span>
+  ${maju ? `<span class="putus">Membaca ${maju.i} dari ${maju.n}: ${esc(maju.t)}</span>` : ""}
+  <span class="baris" ${maju ? "hidden" : ""}><button class="t" data-bacapilih>Baca ulang yang dipilih</button><button class="t" data-hapuspilih>Hapus yang dipilih</button></span></div>`;
+const kapan = (x) => `<td class="kecil redup" style="white-space:nowrap">${waktu(x.waktu)}</td>`;
+const aksiFile = (x) =>
+  `<td class="aksi">${x.asli_dihapus ? "" : `<button class="t" data-baca="${x.id}">${x.jenis || x.galat ? "Baca ulang" : "Baca"}</button>`}<button class="t" data-hapus="${x.id}" aria-label="Hapus ${esc(x.nama)}">Hapus</button></td>`;
+
+function htmlBelumTerbaca(file) {
+  const isi = (x) => `<tr>${centang(x)}<td class="putus">${esc(x.nama)}</td>
+    <td><span class="cap ${x.galat ? "salah" : "awas"}">${x.galat ? "Gagal dibaca" : "Belum dibaca"}</span></td>
+    <td class="kecil" ${x.galat ? 'style="color:var(--salah)"' : ""}>${esc(x.galat || "Tekan Baca untuk membacanya.")}</td>${kapan(x)}${aksiFile(x)}</tr>`;
+  return `<section class="panel tumpuk" id="belumterbaca"><div><h2>Belum terbaca (${file.length})</h2>
+    <p class="redup">File ini tersimpan, tetapi datanya belum dipakai di report.</p></div>${barPilih()}
+    <div class="gulir"><table class="daftar"><thead><tr><th></th><th>File</th><th>Status</th><th>Sebab</th><th>Diunggah</th><th></th></tr></thead><tbody>${file.map(isi).join("")}</tbody></table></div></section>`;
+}
+
+function htmlTerbaca(file) {
   const jumlah = {};
-  for (const x of D.file) jumlah[namaJenis(x)] = (jumlah[namaJenis(x)] || 0) + 1;
+  for (const x of file) jumlah[namaJenis(x)] = (jumlah[namaJenis(x)] || 0) + 1;
   if (!jumlah[jenisFile]) jenisFile = "";
   const chip = (j, teks, n) => `<button data-j="${esc(j)}" aria-pressed="${j == jenisFile}">${esc(teks)} <span>${n}</span></button>`;
-  const isi = (x) => `<tr data-jenis="${esc(namaJenis(x))}">
-    <td class="putus">${esc(x.nama)}${gagal(x) ? `<br><span class="kecil" style="color:var(--salah)">${esc(x.galat)}</span>` : ""}${x.asli_dihapus ? '<br><span class="kecil redup">Excel asli sudah dihapus, datanya tetap dipakai</span>' : ""}</td>
-    <td><span class="cap ${gagal(x) ? "salah" : x.jenis ? "" : "awas"}">${esc(namaJenis(x))}</span></td>
+  const isi = (x) => `<tr data-jenis="${esc(namaJenis(x))}">${centang(x)}
+    <td class="putus">${esc(x.nama)}${x.asli_dihapus ? '<br><span class="kecil redup">Excel asli sudah dihapus, datanya tetap dipakai</span>' : ""}</td>
+    <td><span class="cap">${esc(namaJenis(x))}</span></td>
     <td>${rentang(x.tgl)}${x.luar ? ' <span class="cap awas">di luar bulan ini</span>' : ""}</td>
-    <td class="redup">${esc(x.ket || "")}</td><td class="kecil redup" style="white-space:nowrap">${waktu(x.waktu)}</td>
-    <td class="aksi">${x.asli_dihapus ? "" : `<button class="t" data-baca="${x.id}">${x.jenis || x.galat ? "Baca ulang" : "Baca"}</button>`}<button class="t" data-hapus="${x.id}" aria-label="Hapus ${esc(x.nama)}">Hapus</button></td></tr>`;
-  return `<section class="panel tumpuk"><div><h2>File terunggah</h2>
+    <td class="redup">${esc(x.ket || "")}</td>${kapan(x)}${aksiFile(x)}</tr>`;
+  return `<section class="panel tumpuk" id="terbaca"><div><h2>Sudah terbaca (${file.length})</h2>
     ${D.simpan_hari ? `<p class="redup kecil">Excel daily asli dihapus otomatis ${D.simpan_hari} hari setelah bulan berakhir, kalau report-nya sudah dibuat. Datanya tetap tersimpan.</p>` : ""}</div>
-    <div class="saring" id="jenis">${chip("", "Semua", D.file.length)}${Object.entries(jumlah).sort().map(([j, n]) => chip(j, j, n)).join("")}</div>
-    <div class="gulir"><table class="daftar"><thead><tr><th>File</th><th>Jenis</th><th>Tanggal data</th><th>Isi</th><th>Diunggah</th><th></th></tr></thead><tbody>${D.file.map(isi).join("")}</tbody></table></div></section>`;
+    <div class="saring" id="jenis">${chip("", "Semua", file.length)}${Object.entries(jumlah).sort().map(([j, n]) => chip(j, j, n)).join("")}</div>${barPilih()}
+    <div class="gulir"><table class="daftar"><thead><tr><th></th><th>File</th><th>Jenis</th><th>Tanggal data</th><th>Isi</th><th>Diunggah</th><th></th></tr></thead><tbody>${file.map(isi).join("")}</tbody></table></div></section>`;
 }
 
 function pasangFile() {
@@ -389,9 +413,11 @@ function pasangFile() {
         $("#rinci").innerHTML = htmlRinci();
       }),
   );
+  const segarkan = $$("#belumterbaca, #terbaca").map(pasangCentang);
   const saring = () => {
     $$("#jenis button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.j == jenisFile));
     $$("[data-jenis]").forEach((r) => (r.hidden = !!jenisFile && r.dataset.jenis != jenisFile));
+    segarkan.forEach((f) => f());
   };
   $$("#jenis button").forEach(
     (b) =>
@@ -405,7 +431,8 @@ function pasangFile() {
     (b) =>
       (b.onclick = () =>
         jalan(async () => {
-          await apiBulan("/baca/" + b.dataset.baca, { method: "POST" });
+          tolak = [];
+          catatDuplikat(await apiBulan("/baca/" + b.dataset.baca, { method: "POST" }));
           D = await apiBulan();
         }, b)),
   );
@@ -417,18 +444,108 @@ function pasangFile() {
   );
 }
 
+/** Centang untuk menghapus beberapa file sekaligus di satu bagian. Hasil: fungsi untuk menyegarkannya. */
+function pasangCentang(bagian) {
+  const kotak = $$("[data-centang]", bagian);
+  const semua = $("[data-semua]", bagian);
+  const tombol = $("[data-hapuspilih]", bagian);
+  const baca = $("[data-bacapilih]", bagian);
+  const pilihan = () => kotak.filter((k) => k.checked);
+  const segar = () => {
+    for (const k of kotak) {
+      if (k.closest("tr").hidden) k.checked = false; // yang tidak terlihat jangan ikut terhapus
+      dicentang[k.checked ? "add" : "delete"](k.dataset.centang);
+    }
+    const n = pilihan().length;
+    const tampak = kotak.filter((k) => !k.closest("tr").hidden).length;
+    semua.checked = n > 0 && n == tampak;
+    semua.indeterminate = n > 0 && n < tampak;
+    $("[data-jumlah]", bagian).textContent = n ? `${n} dipilih` : "";
+    tombol.disabled = baca.disabled = !n;
+    tombol.classList.remove("yakin");
+    tombol.textContent = "Hapus yang dipilih";
+  };
+  kotak.forEach((k) => (k.onchange = segar));
+  semua.onchange = () => {
+    for (const k of kotak) k.checked = semua.checked && !k.closest("tr").hidden;
+    segar();
+  };
+  baca.onclick = () => bacaUlang(pilihan().map((k) => D.file.find((x) => x.id == k.dataset.centang)));
+  perluYakin(tombol, async () => {
+    const id = pilihan().map((k) => k.dataset.centang);
+    try {
+      D = await apiBulan("/hapus", { data: { id } });
+    } catch (e) {
+      if (D) {
+        D = await apiBulan(); // sebagian bisa sudah terhapus
+        gambar();
+      }
+      throw e;
+    }
+    kabar(`${id.length} file dihapus.`);
+  });
+  return segar;
+}
+
+/** Gambar kemajuan membaca atau mengirim file. */
+function tampilMaju(i, n, t) {
+  maju = { i, n, t };
+  gambar();
+}
+
+/** Baca ulang beberapa file satu per satu. Satu file gagal tidak menghentikan yang lain. */
+function bacaUlang(file) {
+  const antre = file.filter((x) => !x.asli_dihapus);
+  if (maju) return;
+  if (!antre.length) return kabar("Excel asli file ini sudah dihapus, jadi tidak bisa dibaca ulang. Datanya tetap dipakai.", true);
+  jalan(async () => {
+    let terputus = null;
+    tolak = [];
+    try {
+      for (const [i, x] of antre.entries()) {
+        tampilMaju(i + 1, antre.length, x.nama);
+        try {
+          catatDuplikat(await apiBulan("/baca/" + x.id, { method: "POST" }));
+        } catch (e) {
+          if (!D) throw e; // sesi habis
+          terputus = e.message;
+        }
+      }
+    } finally {
+      maju = null;
+      dicentang.clear();
+      if (D) {
+        D = await apiBulan();
+        gambar();
+      }
+    }
+    if (terputus) return kabar(`Sebagian file belum dibaca. ${terputus}`, true);
+    const lewat = file.length - antre.length;
+    kabarBaca(antre, lewat ? ` ${lewat} dilewati karena Excel aslinya sudah dihapus.` : "");
+  });
+}
+
+/** Tulis file duplikat yang tidak disimpan ke daftar pesan di bawah kotak unggah. */
+function catatDuplikat({ duplikat, diganti }) {
+  for (const n of duplikat?.dibuang || []) tolak.push(`${n}: duplikat, datanya sama dengan ${duplikat.asli}. Tidak disimpan.`);
+  for (const n of diganti || []) tolak.push(`${n}: versi lama yang tidak bisa dibuka sudah diganti dengan yang baru.`);
+}
+
+/** Kabar setelah membaca: berapa yang terbaca dan berapa yang belum. */
+function kabarBaca(antre, tambahan = "") {
+  const gagal = antre.filter((x) => D.file.some((y) => y.id == x.id && !y.jenis)).length;
+  if (gagal) kabar(`${antre.length - gagal} file terbaca, ${gagal} belum terbaca. Lihat bagian Belum terbaca.${tambahan}`, true);
+  else if (antre.length) kabar(`${antre.length} file selesai dibaca.${tambahan}`);
+}
+
 function kirim(files) {
   if (!files.length || maju) return;
   jalan(async () => {
     const antre = [];
     tolak = [];
-    const tampil = (i, n, t) => {
-      maju = { i, n, t };
-      gambar();
-    };
     try {
       for (const [i, f] of files.entries()) {
-        tampil(i + 1, files.length, "Mengirim " + f.name);
+        tampilMaju(i + 1, files.length, "Mengirim " + f.name);
         const isi = new FormData();
         isi.append("file", f);
         const r = await apiBulan("/unggah", { method: "POST", body: isi });
@@ -436,8 +553,8 @@ function kirim(files) {
         tolak.push(...r.tolak);
       }
       for (const [i, x] of antre.entries()) {
-        tampil(i + 1, antre.length, x.nama);
-        await apiBulan("/baca/" + x.id, { method: "POST" });
+        tampilMaju(i + 1, antre.length, x.nama);
+        catatDuplikat(await apiBulan("/baca/" + x.id, { method: "POST" }));
       }
     } finally {
       maju = null;
@@ -447,7 +564,7 @@ function kirim(files) {
         gambar();
       }
     }
-    if (antre.length) kabar(`${antre.length} file selesai dibaca.`);
+    kabarBaca(antre);
   });
 }
 addEventListener("beforeunload", (e) => {
@@ -455,15 +572,56 @@ addEventListener("beforeunload", (e) => {
 });
 
 /* ===================== 2. model baru ===================== */
-const tabelKomponen = (komp, denganMesin) => `<div class="gulir"><table class="daftar"><thead><tr><th class="n">No</th><th>Komponen</th><th class="n">Pcs</th><th>Dev</th>${denganMesin ? "<th>Mesin di PFC</th>" : ""}</tr></thead>
-  <tbody>${komp.map((c, i) => `<tr><td class="n redup">${i + 1}</td><td>${esc(c.nama)}</td><td class="n">${c.pcs}</td><td><span class="cap ${c.dev}">${c.dev || "-"}</span></td>${denganMesin ? `<td class="kecil redup">${esc(c.mesin || "tidak ada tabel mesin")}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
+const tabelKomponen = (komp) => `<div class="gulir"><table class="daftar"><thead><tr><th class="n">No</th><th>Komponen</th><th class="n">Pcs</th><th>Dev</th></tr></thead>
+  <tbody>${komp.map((c, i) => `<tr><td class="n redup">${i + 1}</td><td>${esc(c.nama)}</td><td class="n">${c.pcs}</td><td><span class="cap ${c.dev}">${c.dev || "-"}</span></td></tr>`).join("")}</tbody></table></div>`;
+
+/** Salinan komponen untuk disunting. `asal` = nomor baris semula, supaya IE-nya tidak tertukar. */
+const bahanSunting = (komp) => komp.map((c, i) => ({ ...c, asal: i }));
+
+function htmlSunting(komp, denganMesin) {
+  const pilih = (c) => ["OKC", "Laser", "Manual", ...(c.dev ? [] : [""])].map((d) => `<option value="${d}" ${d == (c.dev || "") ? "selected" : ""}>${d || "-"}</option>`).join("");
+  return `<div class="gulir"><table class="daftar sunting"><thead><tr><th class="n">No</th><th>Komponen</th><th>Pcs</th><th>Dev</th>${denganMesin ? "<th>Mesin di PFC</th>" : ""}<th></th></tr></thead>
+  <tbody>${komp.map((c, i) => `<tr data-i="${i}"><td class="n redup">${i + 1}</td>
+    <td><input type="text" data-k="nama" value="${esc(c.nama)}" maxlength="100" aria-label="Nama komponen ${i + 1}"></td>
+    <td><input type="number" data-k="pcs" value="${esc(c.pcs)}" min="1" max="99" aria-label="Pcs komponen ${i + 1}"></td>
+    <td><select data-k="dev" aria-label="Dev komponen ${i + 1}">${pilih(c)}</select></td>
+    ${denganMesin ? `<td class="kecil redup">${esc(c.asal == null ? "ditambahkan manual" : c.mesin || "tidak ada tabel mesin")}</td>` : ""}
+    <td class="aksi"><button class="t" data-buang aria-label="Hapus komponen ${i + 1}">Hapus</button></td></tr>`).join("")}</tbody></table></div>
+  ${komp.length ? "" : `<p class="kosong">Semua komponen dihapus. Tambahkan minimal satu.</p>`}
+  <div class="baris"><button id="tambahkomp">Tambah komponen</button><span class="kecil redup">${komp.length} komponen. Perubahan baru berlaku setelah disimpan.</span></div>`;
+}
+
+/** Isi tabel sunting. Hanya tabelnya yang digambar ulang, supaya pilihan lain di halaman tidak hilang. */
+function pasangSunting(komp, denganMesin) {
+  const kotak = $("#sunting");
+  const isi = () => {
+    kotak.innerHTML = htmlSunting(komp, denganMesin);
+    $$("[data-k]", kotak).forEach((e) => (e.oninput = () => (komp[+e.closest("tr").dataset.i][e.dataset.k] = e.value)));
+    $$("[data-buang]", kotak).forEach(
+      (b) =>
+        (b.onclick = () => {
+          const i = +b.closest("tr").dataset.i;
+          komp.splice(i, 1);
+          isi();
+          ($$("[data-buang]", kotak)[Math.min(i, komp.length - 1)] || $("#tambahkomp")).focus();
+        }),
+    );
+    $("#tambahkomp").onclick = () => {
+      komp.push({ nama: "", pcs: 2, dev: "Manual", asal: null });
+      isi();
+      $("tr:last-child [data-k=nama]", kotak).focus();
+    };
+  };
+  isi();
+}
+const kirimanKomponen = (komp) => komp.map(({ nama, pcs, dev, asal }) => ({ nama, pcs, dev, asal }));
 
 function htmlModel() {
   if (!D.siap) return kepala("Model baru", "Model di LPD yang belum punya daftar komponen di report.") + belumSiap();
   const semua = [...D.butuh, ...D.dilewati, ...D.selesai];
   if (!semua.some((x) => x.model == modelPilih)) {
     modelPilih = semua[0]?.model;
-    pratinjau = null;
+    pratinjau = ubahan = null;
   }
   const grup = (judul, isi) =>
     isi.length
@@ -479,17 +637,22 @@ function htmlIsiModel() {
   const ada = (l) => l.find((x) => x.model == modelPilih);
   const judul = (x, ket) => `<div><h2>${esc(x.model)}</h2><p class="redup">${angka(x.qty)} pasang${ket}</p></div>`;
   let x = ada(D.selesai);
-  if (x) return `${judul(x, `, ${x.komp.length} komponen. ${esc(x.sumber)}`)}${tabelKomponen(x.komp)}<div><button data-batal>Isi ulang model ini</button></div>`;
+  if (x && ubahan)
+    return `${judul(x, `. ${esc(x.sumber)}`)}<div class="tumpuk" id="sunting"></div>
+      <div class="baris"><button class="u" id="simpanubah">Simpan perubahan</button><button id="batalubah">Batal</button></div>`;
+  if (x)
+    return `${judul(x, `, ${x.komp.length} komponen. ${esc(x.sumber)}`)}${tabelKomponen(x.komp)}
+      <div class="baris"><button class="u" id="ubahkomp">Ubah komponen</button><button data-batal>Isi ulang model ini</button></div>`;
   x = ada(D.dilewati);
   if (x)
     return `${judul(x, "")}${pesan(x.sementara ? `Dilewati. Sementara memakai komponen ${esc(x.sementara)}.` : "Dilewati. Qty tercatat, tetapi belum dihitung di rasio.")}<div><button class="u" data-batal>Isi sekarang</button></div>`;
   x = ada(D.butuh);
   if (pratinjau) {
     const lain = D.butuh.filter((y) => y != x);
-    return `${judul(x, "")}<div class="baris jarak"><h3 class="putus">${esc(pratinjau.nama)}: ${pratinjau.komp.length} komponen</h3><span class="kecil redup">Cocokkan dulu dengan PDF-nya</span></div>
-      ${tabelKomponen(pratinjau.komp, true)}
+    return `${judul(x, "")}<div class="baris jarak"><h3 class="putus">${esc(pratinjau.nama)}</h3><span class="kecil redup">Cocokkan dengan PDF-nya. Yang salah bisa langsung diubah atau dihapus.</span></div>
+      <div class="tumpuk" id="sunting"></div>
       ${lain.length ? `<div class="tumpuk" style="gap:8px" role="group" aria-label="Model lain yang memakai PFC ini"><h3>Model lain yang memakai PFC ini</h3><div class="pilihan">${lain.map((y) => `<label><input type="checkbox" name="ikut" value="${esc(y.model)}">${esc(y.model)}</label>`).join("")}</div></div>` : ""}
-      <div class="baris"><button class="u" id="simpanpfc">Simpan komponen</button><button id="gantipfc">Pakai PDF lain</button></div>`;
+      <div class="baris"><button class="u" id="simpanpfc">Simpan komponen</button><button id="ulangpfc">Kembalikan seperti di PFC</button><button id="gantipfc">Pakai PDF lain</button></div>`;
   }
   const opsi = (l) => l.map((y) => `<option value="${esc(y)}">`).join("");
   const isi = {
@@ -510,15 +673,16 @@ function pasangModel() {
     jalan(async () => {
       const m = modelPilih;
       D = await apiBulan("/model", { data: { model: m, ...isi } });
-      pratinjau = null;
+      pratinjau = ubahan = null;
       if (isi.aksi == "batal") return;
+      if (isi.aksi == "ubah") return kabar(`Komponen ${m} tersimpan.`);
       modelPilih = D.butuh[0]?.model ?? m;
       kabar(D.butuh.length ? `${m} tersimpan. ${D.butuh.length} model lagi.` : "Semua model selesai.");
     }, tombol);
   const klik = (s, f) => $$(s).forEach((b) => (b.onclick = () => f(b)));
 
   klik("[data-m]", (b) => {
-    if (b.dataset.m != modelPilih) pratinjau = null;
+    if (b.dataset.m != modelPilih) pratinjau = ubahan = null;
     modelPilih = b.dataset.m;
     gambar();
   });
@@ -528,7 +692,22 @@ function pasangModel() {
   });
   klik("[data-batal]", (b) => ubah({ aksi: "batal" }, b));
   klik("#lewati", (b) => ubah({ aksi: "lewati" }, b));
-  klik("#simpanpfc", (b) => ubah({ aksi: "pfc", token: pratinjau.token, ikut: $$("[name=ikut]:checked").map((x) => x.value) }, b));
+  klik("#simpanpfc", (b) => ubah({ aksi: "pfc", token: pratinjau.token, komp: kirimanKomponen(pratinjau.sunting), ikut: $$("[name=ikut]:checked").map((x) => x.value) }, b));
+  klik("#ulangpfc", () => {
+    pratinjau.sunting = bahanSunting(pratinjau.komp);
+    pasangSunting(pratinjau.sunting, true);
+  });
+  klik("#ubahkomp", () => {
+    const { komp } = D.selesai.find((x) => x.model == modelPilih);
+    ubahan = { semula: komp.map((c) => [c.nama, c.pcs, c.dev || ""]), komp: bahanSunting(komp) };
+    gambar();
+  });
+  klik("#batalubah", () => {
+    ubahan = null;
+    gambar();
+  });
+  klik("#simpanubah", (b) => ubah({ aksi: "ubah", semula: ubahan.semula, komp: kirimanKomponen(ubahan.komp) }, b));
+  if ($("#sunting")) pasangSunting(ubahan ? ubahan.komp : pratinjau.sunting, !ubahan);
   klik("#gantipfc", () => {
     pratinjau = null;
     gambar();
@@ -546,6 +725,7 @@ function pasangModel() {
       isi.append("file", f);
       jalan(async () => {
         pratinjau = await apiBulan("/pfc", { method: "POST", body: isi });
+        pratinjau.sunting = bahanSunting(pratinjau.komp);
       }, $("#jatuhpfc button"));
     });
 }
