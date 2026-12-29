@@ -1,6 +1,7 @@
 """Normalisasi dan pencocokan nama model serta komponen."""
 
 import difflib
+import functools
 import re
 from collections.abc import Callable, Iterable
 
@@ -25,8 +26,12 @@ def kosong(v: object) -> bool:
     return v is None or teks(v) in ("", "-") or teks(v).startswith("#")
 
 
-def urai_model(nama: str) -> tuple[str, set[str], set[str]]:
-    """-> (nama dasar, {gender}, {lebar}). Contoh: RUNFALCON 6 M/W/WIDE."""
+@functools.lru_cache(maxsize=20000)
+def urai_model(nama: str) -> tuple[str, frozenset[str], frozenset[str]]:
+    """-> (nama dasar, {gender}, {lebar}). Contoh: RUNFALCON 6 M/W/WIDE.
+
+    Hasilnya diingat, karena nama yang sama muncul ribuan kali di daily sebulan.
+    """
     s = teks(nama).upper()
     s = re.sub(r"(\d)\.0\b", r"\1", s)
     s = re.sub(r"^GC\b", "GRAND COURT", s)
@@ -48,7 +53,7 @@ def urai_model(nama: str) -> tuple[str, set[str], set[str]]:
     s = teks(s)
     m = re.search(r"\s([MWUKJCI](?:/[MWUKJCI])*)$", s)
     gender = set(m[1].split("/")) if m else set()
-    return padat(s[: m.start()] if m else s), gender, lebar
+    return padat(s[: m.start()] if m else s), frozenset(gender), frozenset(lebar)
 
 
 def cocok_model(nama: str, daftar: Iterable[str]) -> list[str]:
@@ -59,8 +64,9 @@ def cocok_model(nama: str, daftar: Iterable[str]) -> list[str]:
     ]
 
 
-def urai_komp(nama: str) -> tuple[str, set[str], int]:
-    """-> (nama dasar, {sisi}, potongan ke-)"""
+@functools.lru_cache(maxsize=20000)
+def urai_komp(nama: str) -> tuple[str, frozenset[str], int]:
+    """-> (nama dasar, {sisi}, potongan ke-). Hasilnya diingat, seperti urai_model."""
     s = " " + teks(nama).upper() + " "
     s = re.sub(r"\bRF\b", "REINF", s)
     s = re.sub(r"\bOLAY\b", "OVERLAY", s)
@@ -81,7 +87,7 @@ def urai_komp(nama: str) -> tuple[str, set[str], int]:
     if re.search(r"\bMED(IAL)?\b", s):
         sisi.add("M")
     s = re.sub(r"\bLAT(ERAL)?\b|\bMED(IAL)?\b", " ", s)
-    return padat(s), sisi or {"L", "M"}, cut
+    return padat(s), frozenset(sisi or {"L", "M"}), cut
 
 
 def cocok_komp(nama: str, daftar: list[str]) -> list[int]:

@@ -1302,3 +1302,23 @@ def test_daily_asli_dihapus_datanya_tetap(app, selesai):
     assert bersihkan_daily(s, 30, dt.datetime(2026, 12, 15)) == 0
     assert bersihkan_daily(s, 30, dt.datetime(2099, 1, 1)) == 5
     assert selesai.lihat()["jumlah_data"] == sebelum
+
+
+@pytest.mark.parametrize("sudah_diringkas", [False, True])
+def test_report_bulan_lalu_terenkripsi_tidak_menghalangi_bulan_baru(
+    selesai, berkas, tmp_path, sudah_diringkas
+):
+    baru = "/api/bulan/2026-12"
+    if sudah_diringkas:
+        assert selesai.c.get(baru).get_json()["acuan"]
+    hasil = next(tmp_path.rglob(f"Report_Auto_Cutting_{BULAN}.xlsx"))
+    hasil.write_bytes(b"terenkripsi" * 500)
+    r = selesai.c.get(baru)
+    assert r.status_code == 200
+    d = r.get_json()
+    assert d["acuan"] is None and d["acuan_galat"] == BULAN and not d["siap"]
+    # report yang sama diunggah sendiri: dipakai sebagai acuan, peringatannya hilang
+    i = selesai.kirim(f"{baru}/unggah", berkas["report"])["baru"][0]["id"]
+    selesai.post(f"{baru}/baca/{i}")
+    d = selesai.c.get(baru).get_json()
+    assert d["acuan"] and d["acuan_galat"] is None

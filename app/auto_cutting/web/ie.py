@@ -24,7 +24,7 @@ TANDA = {k: t for t, k in KOLOM_IE.items()}
 
 def _siap(b: str) -> tuple[Bulan, dict]:
     B = simpanan().bulan(b)
-    S = analisa(simpanan(), B)
+    S = analisa(simpanan(), B, daily=False)
     if not S["lpd"] or S["rep"] is None:
         raise Salah("Unggah LPD dan report acuan dulu di langkah File.")
     return B, S

@@ -35,6 +35,7 @@ Menjalankan `app/server.py` membaca `pengaturan.env` dan membuka folder data. Me
   - `layanan.py`: menggabungkan simpanan dan proses untuk satu bulan.
   - `web/`: `buat_aplikasi`, keamanan, dan rute per langkah (`file`, `model`, `kamus`, `ie`, `hasil`).
 - `app/static/`: tampilan, JavaScript polos tanpa build (`index.html`, `app.js`, `gaya.css`, `ikon.svg`). Tiap langkah punya pasangan fungsi `html...` (susun tampilan) dan `pasang...` (pasang kejadian). CSP melarang skrip dan `onclick` di dalam HTML.
+  Tema tampilannya garis potong: pola sepatu (`pola`) menjadi logo, meja potong (`meja`, `jalankanMeja`) menandai sistem bekerja (kalau lebih dari 0,25 detik, lewat `jalan(kerja, tombol, teks)`), garis putus-putus berarti belum dipotong. Sudut 3–6px, tanpa bayangan dan tanpa bentuk pil. `gambar` menggambar ulang seluruh halaman, jadi elemen yang perlu bergerak ke letak barunya diberi `data-letak` (`gerakkan`), dan kemajuan unggah diperbarui di tempat (`tampilMaju`). Semua animasi harus menghormati `prefers-reduced-motion`.
 - `tests/`: tes dengan file tiruan dari `contoh.py`.
 - `mulai-windows.bat`, `mulai-linux.sh`, `Dockerfile`, `docker-compose.yml`, `auto-cutting.service`: cara menjalankan.
 
@@ -48,6 +49,8 @@ Pasang `requirements-dev.txt`, lalu dari root: `python -m pytest`, `python -m bl
 2. **Model baru:** model LPD tanpa blok komponen diisi dari PFC (`baca_pfc`), disamakan dengan model lain, dipetakan ke nama lain di report, atau dilewati.
 3. **Nama:** nama model atau komponen daily yang belum dikenal dijawab pengguna dan masuk ke kamus yang berlaku untuk semua bulan. Komponen yang belum terdaftar bisa ditambahkan ke modelnya dari sini (aksi `tambah`), atau beberapa sekaligus dari PFC (aksi `lengkapi`).
 4. **Report:** `siapkan` → `isi_report` → `tulis_cek`, menghasilkan `Report_Auto_Cutting_YYYY-MM.xlsx` dan `Cek_Data_YYYY-MM.xlsx`.
+
+Halaman Projection memakai `analisa(..., daily=False)` karena tidak memerlukan daily; membaca daily sebulan adalah bagian yang paling lama.
 
 `siapkan` dipakai dua kali: dengan `Acuan` (ringkasan ringan, untuk tampilan) dan `Report` (file penuh, saat membuat report). `tambah_blok`, `tambah_komponen`, `isi_ie`, dan `isi_dev` di kedua kelas harus tetap sejalan.
 

@@ -8,6 +8,7 @@ import re
 import threading
 import time
 import uuid
+import zipfile
 from collections.abc import Callable, Collection
 
 from .aturan import GEDUNG
@@ -237,7 +238,8 @@ class Penyimpanan:
     def acuan(self, B: Bulan) -> tuple[str | None, dict | None, str | None]:
         """Report acuan: (path, ringkasan, keterangan).
 
-        Dipakai yang diunggah di bulan ini, atau hasil terakhir dari bulan sebelumnya.
+        Dipakai yang diunggah di bulan ini, atau hasil terakhir dari bulan sebelumnya. Kalau hasil itu tidak
+        bisa dibuka (misalnya terenkripsi): (None, None, bulannya), supaya pengguna diminta mengunggahnya.
         """
         unggahan = [x for x in B.s["file"] if x.get("jenis") == "REPORT"]
         if unggahan:
@@ -253,13 +255,34 @@ class Penyimpanan:
             path = lalu.p("hasil", hasil["report"])
             if not os.path.exists(path):
                 continue
-            simpanan = lalu.p("hasil", "acuan.json")
-            ringkasan = baca_json(simpanan, None)
+            ringkasan = self._ringkasan_hasil(path, lalu.p("hasil", "acuan.json"))
             if ringkasan is None:
-                ringkasan = ringkas_report(path)
-                tulis_json(simpanan, ringkasan)
+                return None, None, b
             return path, ringkasan, f'{hasil["report"]} (hasil bulan {b} di server)'
         return None, None, None
+
+    @staticmethod
+    def _ringkasan_hasil(path: str, simpanan: str) -> dict | None:
+        """Ringkasan report hasil, disimpan supaya cukup dibaca sekali. None kalau report-nya tidak bisa dibuka."""
+        # dicek walaupun ringkasannya sudah ada, karena report utuhnya tetap dibutuhkan saat membuat report
+        if not zipfile.is_zipfile(path):
+            log.warning("Report hasil %s bukan file Excel yang bisa dibuka. Mungkin terenkripsi.", path)
+            return None
+        try:
+            if (ringkasan := baca_json(simpanan, None)) is not None:
+                return ringkasan
+        except (OSError, ValueError):
+            log.warning("Ringkasan %s tidak terbaca, dibuat ulang.", simpanan)
+        try:
+            ringkasan = ringkas_report(path)
+        except Exception:
+            log.exception("Report hasil %s gagal dibaca.", path)
+            return None
+        try:
+            tulis_json(simpanan, ringkasan)
+        except OSError:
+            log.warning("Ringkasan %s belum bisa disimpan.", simpanan)
+        return ringkasan
 
     # ---------- kamus nama dan komponen model baru ----------
     def kamus(self) -> list[dict]:

@@ -42,12 +42,17 @@ def sidik(simpanan: Penyimpanan, B: Bulan, path: str | None) -> str:
     return hashlib.md5(json.dumps(d, sort_keys=True).encode()).hexdigest()
 
 
-def analisa(simpanan: Penyimpanan, B: Bulan, penuh: bool = False) -> dict:
-    """Siapkan data bulan ini. penuh=True membuka file report utuh supaya bisa ditulis."""
+def analisa(simpanan: Penyimpanan, B: Bulan, penuh: bool = False, daily: bool = True) -> dict:
+    """Siapkan data bulan ini.
+
+    penuh=True membuka file report utuh supaya bisa ditulis. daily=False melewati semua daily: jauh lebih
+    cepat, cukup untuk halaman yang hanya memerlukan model dan komponennya.
+    """
     path, ringkasan, keterangan = simpanan.acuan(B)
     file_lpd = [x for x in B.s["file"] if x.get("jenis") == "LPD"]
     lpd = B.isi(file_lpd[-1])["lpd"] if file_lpd else {}
-    daily = [(x["nama"], x["jenis"], B.isi(x)["baris"]) for x in B.s["file"] if x.get("jenis") in GEDUNG]
+    file_daily = [x for x in B.s["file"] if x.get("jenis") in GEDUNG] if daily else []
+    isi_daily = [(x["nama"], x["jenis"], B.isi(x)["baris"]) for x in file_daily]
     rep = None
     if path:
         rep = Report(path) if penuh else Acuan(ringkasan)
@@ -55,7 +60,7 @@ def analisa(simpanan: Penyimpanan, B: Bulan, penuh: bool = False) -> dict:
         B.b,
         lpd,
         rep,
-        daily,
+        isi_daily,
         simpanan.kamus(),
         simpanan.pustaka(),
         B.s["lewati"],
@@ -72,7 +77,8 @@ def analisa(simpanan: Penyimpanan, B: Bulan, penuh: bool = False) -> dict:
                 "",
             )
         )
-    S["acuan"], S["acuan_path"] = keterangan, path
+    S["acuan"], S["acuan_path"] = keterangan if path else None, path
+    S["acuan_galat"] = None if path else keterangan  # bulan yang report hasilnya tidak bisa dibuka
     S["lpd_file"] = file_lpd[-1]["nama"] if file_lpd else None
     return S
 
@@ -86,6 +92,7 @@ def ringkasan_bulan(simpanan: Penyimpanan, B: Bulan, simpan_hari: int) -> dict:
         bulan=B.b,
         file=[{k: x.get(k) for k in KOLOM_FILE} for x in reversed(B.s["file"])],
         acuan=S["acuan"],
+        acuan_galat=S["acuan_galat"],
         lpd=(dict(nama=S["lpd_file"], model=len(S["lpd"]), qty=sum(S["lpd"].values())) if S["lpd"] else None),
         simpan_hari=simpan_hari,
         gedung=GEDUNG,

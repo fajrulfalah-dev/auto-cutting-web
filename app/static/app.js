@@ -27,10 +27,172 @@ const GAMBAR = {
   mesin: '<path d="M4 20h16M6 20V9l5 3V9l5 3V5h2v15"/>',
   buku: '<path d="M5 4.5h11a3 3 0 013 3v12H8a3 3 0 01-3-3zM5 16.5a3 3 0 013-3h11"/>',
   keluar: '<path d="M10 4H5.5A1.5 1.5 0 004 5.5v13A1.5 1.5 0 005.5 20H10M15 8l4 4-4 4M19 12H9"/>',
+  kiri: '<path d="M15 5l-7 7 7 7"/>',
+  tanggal: '<path d="M5 6.5h14V20H5zM5 11h14M9 4v4M15 4v4"/>',
   kanan: '<path d="M9 5l7 7-7 7"/>',
 };
 const ikon = (n, u = 20) =>
   `<svg width="${u}" height="${u}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${GAMBAR[n]}</svg>`;
+
+/** Pola sepatu dengan garis potong: logo, kotak unggah, dan latar halaman masuk (lihat .pola di gaya.css). */
+const POLA = "M14 56C9 41 11 24 22 13c9 6 19 5 27-2 7 15 21 24 40 28 14 3 21 10 19 19-31 5-65 4-94-2z";
+const pola = (kelas = "") =>
+  `<svg class="pola ${kelas}" viewBox="0 0 120 72" fill="none" aria-hidden="true"><path class="garis" d="${POLA}"/><path class="potong" pathLength="100" d="${POLA}"/><circle class="pisau" r="3.4"/></svg>`;
+
+/** Meja potong, penanda sistem sedang bekerja: komponen sepatu [bentuk, x, y] di atas lembar bahan. */
+const POTONGAN = [
+  [POLA, 14, 20],
+  ["M0 8C0 2 6 0 14 0s14 2 14 8l-4 44c0 5-4 8-10 8S4 57 4 52z", 146, 20],
+  ["M0 34C0 12 16 0 34 0s34 12 34 34c-10-8-22-11-34-11S10 26 0 34z", 196, 20],
+  ["M0 0c14 6 46 6 60 0l6 30c-20 10-52 10-72 0z", 200, 66],
+  ["M0 0h62l6 12-6 12H0l8-12z", 196, 118],
+  ["M0 20C0 8 12 2 28 4c20 2 30 8 52 6 22-3 44-8 50 8 4 14-12 22-34 20-24-2-36-6-60-2C14 40 0 34 0 20z", 30, 102],
+];
+const meja = () => `<svg class="meja" viewBox="0 0 300 170" fill="none" aria-hidden="true">
+  <g class="lembar"><rect class="bahan" x="10" y="8" width="280" height="154" rx="2"/>${POTONGAN.map(([d, x, y]) => `<g transform="translate(${x} ${y})"><g class="ptg"><path class="isi" d="${d}"/><path class="garis" d="${d}"/><path class="potong" d="${d}"/></g></g>`).join("")}</g>
+  <path class="rel" d="M0 3h300M0 167h300"/><g class="portal"><path d="M0 0v170"/><rect class="kaki" x="-7" width="14" height="6"/><rect class="kaki" x="-7" y="164" width="14" height="6"/></g>
+  <g class="kepala-potong"><rect x="-8" y="-8" width="16" height="16" rx="2"/><circle r="3"/></g></svg>`;
+
+/* ===================== animasi ===================== */
+const tenang = matchMedia("(prefers-reduced-motion: reduce)");
+const LEMBUT = "cubic-bezier(.2, .75, .25, 1)";
+
+/** Letak elemen bertanda data-letak sebelum layar digambar ulang. */
+const catatLetak = () => new Map($$("[data-letak]", app).map((e) => [e.dataset.letak, { e, r: e.getBoundingClientRect() }]));
+const tampak = (r) => r.width > 0 && r.bottom > 0 && r.top < innerHeight;
+
+/** Geser elemen dari letak lamanya ke letak baru. Kartu yang sudah selesai keluar ke kanan. */
+function gerakkan(lama, pindah) {
+  if (tenang.matches) return;
+  for (const e of $$("[data-letak]", app)) {
+    const dulu = lama.get(e.dataset.letak)?.r;
+    lama.delete(e.dataset.letak);
+    const r = e.getBoundingClientRect();
+    if (!dulu?.width || !r.width || !(tampak(dulu) || tampak(r))) continue;
+    const [x, y] = [dulu.left - r.left, dulu.top - r.top];
+    if (Math.abs(x) < 1 && Math.abs(y) < 1) continue;
+    const ukuran = e.classList.contains("tanda") ? ` scale(${dulu.width / r.width}, ${dulu.height / r.height})` : "";
+    e.animate([{ transform: `translate(${x}px, ${y}px)${ukuran}` }, { transform: "none" }], { duration: 340, easing: LEMBUT });
+  }
+  if (pindah) return;
+  for (const { e, r } of lama.values()) {
+    if (!e.matches(".tanya") || !tampak(r)) continue;
+    e.inert = true;
+    e.classList.add("keluar");
+    Object.assign(e.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
+    document.body.append(e);
+    e.animate([{ opacity: 1 }, { opacity: 0, transform: "translateX(56px)" }], { duration: 260, easing: "ease-in", fill: "forwards" }).onfinish = () => e.remove();
+  }
+}
+
+const lembut = (p) => (p < 0.5 ? 2 * p * p : 1 - (2 - 2 * p) ** 2 / 2);
+
+/** Jalankan meja potong: pisau menyusuri tiap komponen, lalu lembarnya diganti yang baru. Berhenti sendiri kalau dibuang. */
+function jalankanMeja(svg) {
+  const [PINDAH, LAJU, GANTI] = [240, 0.26, 1100]; // md, satuan per md, md
+  const lembar = $(".lembar", svg);
+  const portal = $(".portal", svg);
+  const pisau = $(".kepala-potong", svg);
+  let t = 0;
+  const bagian = $$(".ptg", svg).map((g, i) => {
+    const garis = $(".potong", g);
+    const panjang = garis.getTotalLength();
+    const titik = (p) => {
+      const q = garis.getPointAtLength(panjang * p);
+      return [q.x + POTONGAN[i][1], q.y + POTONGAN[i][2]];
+    };
+    const b = { g, garis, isi: $(".isi", g), panjang, titik, mulai: t + PINDAH, lama: panjang / LAJU };
+    garis.style.strokeDasharray = panjang;
+    t = b.mulai + b.lama;
+    return b;
+  });
+  const habis = t + 250;
+
+  const gambarMeja = (w) => {
+    const ganti = Math.max(0, (w - habis) / GANTI);
+    let letak = bagian[0].titik(0);
+    bagian.forEach((b, i) => {
+      const p = ganti > 0.5 ? 0 : Math.min(1, Math.max(0, (w - b.mulai) / b.lama));
+      const lepas = ganti > 0.5 ? 0 : Math.min(1, Math.max(0, (w - b.mulai - b.lama) / 260));
+      b.garis.style.strokeDashoffset = b.panjang * (1 - p);
+      b.garis.style.opacity = p ? 1 : 0;
+      b.isi.style.opacity = lepas;
+      b.g.style.transform = `scale(${1 + 0.07 * Math.sin(Math.PI * lepas)})`;
+      if (w >= b.mulai) letak = b.titik(p);
+      else if (w >= b.mulai - PINDAH && i) {
+        const [a, c] = [bagian[i - 1].titik(1), b.titik(0)];
+        const k = lembut((w - b.mulai + PINDAH) / PINDAH);
+        letak = [a[0] + (c[0] - a[0]) * k, a[1] + (c[1] - a[1]) * k];
+      }
+    });
+    if (ganti) {
+      const [a, c] = [bagian.at(-1).titik(1), bagian[0].titik(0)];
+      const k = lembut(Math.min(1, ganti));
+      letak = [a[0] + (c[0] - a[0]) * k, a[1] + (c[1] - a[1]) * k];
+    }
+    // lembar lama keluar ke kiri, lembar baru masuk dari kanan
+    const geser = !ganti ? 0 : ganti <= 0.5 ? -310 * (ganti * 2) ** 2 : 310 * (2 - ganti * 2) ** 2;
+    lembar.setAttribute("transform", `translate(${geser} 0)`);
+    portal.setAttribute("transform", `translate(${letak[0]} 0)`);
+    pisau.setAttribute("transform", `translate(${letak[0]} ${letak[1]})`);
+  };
+  const awal = performance.now();
+  const maju = (kini) => {
+    if (!svg.isConnected) return;
+    gambarMeja(Math.max(0, kini - awal) % (habis + GANTI));
+    requestAnimationFrame(maju);
+  };
+  if (tenang.matches) gambarMeja(bagian[2].mulai);
+  else maju(awal);
+}
+
+/** Jalankan semua meja potong di dalam elemen, juga penghitung detiknya. */
+function hidupkan(e) {
+  $$(".meja", e).forEach(jalankanMeja);
+  $$("[data-detik]", e).forEach((x) => {
+    const awal = Date.now();
+    const jam = setInterval(() => {
+      if (!x.isConnected) return clearInterval(jam);
+      const d = Math.round((Date.now() - awal) / 1000);
+      if (d > 2) x.textContent = `Sudah ${d} detik`;
+    }, 1000);
+  });
+}
+
+/** Tirai meja potong di atas isi halaman. Baru muncul kalau pekerjaannya terasa lama. Hasil: fungsi penutupnya. */
+function pasangTirai(teks) {
+  let tirai = null;
+  const jam = setTimeout(() => {
+    if (!D) return;
+    tirai = document.createElement("div");
+    tirai.className = "tirai";
+    tirai.role = "status";
+    tirai.innerHTML = `${meja()}<h2>${esc(teks)}</h2><p class="redup" data-detik></p>`;
+    document.body.append(tirai);
+    hidupkan(tirai);
+  }, 250);
+  return () => {
+    clearTimeout(jam);
+    if (!tirai) return;
+    const t = tirai;
+    t.inert = true;
+    t.classList.add("pergi");
+    setTimeout(() => t.remove(), 220);
+  };
+}
+
+/** Angka persen naik dari nol ke nilainya. */
+function hitungNaik(e) {
+  const akhir = +e.dataset.naik;
+  const awal = performance.now();
+  const langkahAngka = (t) => {
+    if (!e.isConnected) return;
+    const p = Math.min(1, Math.max(0, (t - awal) / 900));
+    e.textContent = persen(akhir * (1 - (1 - p) ** 4));
+    if (p < 1) requestAnimationFrame(langkahAngka);
+  };
+  langkahAngka(awal);
+}
 
 /* ===================== keadaan ===================== */
 let D = null; // data bulan yang dibuka (dari server)
@@ -39,7 +201,11 @@ let daftar = []; // semua bulan beserta rasionya
 let langkah = null; // 0..3, "k" untuk kamus, atau "ie" untuk Projection
 let tergambar = null; // langkah yang terakhir digambar, untuk animasi
 let sibuk = false;
-let maju = null; // kemajuan unggah {i, n, t}
+let membuat = false; // report sedang dibuat
+let statusLama = null; // status tiap langkah di gambar terakhir, untuk menandai yang baru selesai
+let kotakLama = null; // kotak kalender yang terisi di gambar terakhir
+let isiLama = ""; // isi panel kanan di gambar terakhir
+let maju = null; // kemajuan unggah {i, n, t, tahap}
 let tolak = []; // file yang ditolak saat unggah
 let jenisFile = ""; // saringan daftar file
 const dicentang = new Set(); // id file yang dicentang untuk dihapus
@@ -61,7 +227,10 @@ function kabar(teks, salah) {
   k.textContent = teks;
   k.className = salah ? "salah" : "";
   clearTimeout(jamKabar);
-  jamKabar = setTimeout(() => (k.textContent = ""), salah ? 9000 : 4000);
+  jamKabar = setTimeout(() => {
+    k.classList.add("pergi");
+    jamKabar = setTimeout(() => (k.textContent = ""), 200);
+  }, salah ? 9000 : 4000);
 }
 
 async function api(url, opsi = {}) {
@@ -86,21 +255,27 @@ async function api(url, opsi = {}) {
 }
 const apiBulan = (url = "", opsi) => api(`bulan/${D.bulan}${url}`, opsi);
 
-/** Jalankan satu pekerjaan. Kalau gagal, layar tidak digambar ulang supaya isian tidak hilang. */
-async function jalan(kerja, tombol) {
+/**
+ * Jalankan satu pekerjaan. Kalau gagal, layar tidak digambar ulang supaya isian tidak hilang.
+ * Pekerjaan yang sudah menggambar hasilnya sendiri mengembalikan false.
+ * teks: tulisan di tirai meja potong, untuk pekerjaan yang mengganti atau mengisi satu halaman.
+ */
+async function jalan(kerja, tombol, teks) {
   if (sibuk) return;
   sibuk = true;
   $("#kabar").textContent = "";
   document.body.classList.add("sibuk");
+  document.body.classList.toggle("tunggu", !tombol && !teks);
+  const tutup = teks ? pasangTirai(teks) : null;
   tombol?.classList.add("memuat");
   try {
-    await kerja();
-    if (D) gambar();
+    if ((await kerja()) !== false && D) gambar();
   } catch (e) {
     kabar(e.message, true);
   } finally {
     sibuk = false;
-    document.body.classList.remove("sibuk");
+    tutup?.();
+    document.body.classList.remove("sibuk", "tunggu");
     tombol?.classList.remove("memuat");
   }
 }
@@ -120,17 +295,17 @@ function perluYakin(tombol, kerja) {
 }
 
 /* ===================== masuk dan buka bulan ===================== */
-const merek = `<div class="merek"><img src="static/ikon.svg" alt="">Auto Cutting</div>`;
+const merek = `<div class="merek">${pola()}Auto Cutting</div>`;
 
 function layarMasuk() {
   D = null;
   tergambar = null;
-  $("dialog")?.close();
-  app.innerHTML = `<form class="panel masuk">${merek}
+  membuat = false;
+  app.innerHTML = `<div class="gerbang">${pola("besar jalan")}<form class="panel masuk">${merek}
     <p class="redup">Report bulanan rasio auto cutting</p>
     <label>Password<input type="password" id="sandi" autocomplete="current-password" required></label>
     <div class="pesan salah" id="galat" role="alert" hidden></div>
-    <button class="u">Masuk</button></form>`;
+    <button class="u">Masuk</button></form></div>`;
   $("#sandi").focus();
   $("form").onsubmit = async (e) => {
     e.preventDefault();
@@ -167,7 +342,7 @@ async function buka(b) {
   D = await api("bulan/" + b);
   if (location.hash.slice(1) != b) history.replaceState(null, "", "#" + b);
   langkah = tergambar = pratinjau = ubahan = sel = modelPilih = null;
-  I = ieModel = ieFile = null;
+  I = ieModel = ieFile = statusLama = kotakLama = null;
   tolak = [];
   dicentang.clear();
   jenisFile = saringNama = "";
@@ -197,60 +372,56 @@ const HALAMAN_LAIN = { k: [htmlKamus, pasangKamus], ie: [htmlIe, pasangIe] };
 function gambar() {
   langkah ??= langkahBerikut();
   const [html, pasang] = HALAMAN_LAIN[langkah] || HALAMAN[langkah];
-  const semua = [...new Set([D.bulan, ...daftar.map((x) => x.bulan)])].sort().reverse();
   const pindah = tergambar !== langkah;
   const gulir = scrollY;
   const gulirModel = $(".pilihmodel")?.scrollTop;
+  const status = statusLangkah();
+  const mundur = typeof langkah == "number" && typeof tergambar == "number" && langkah < tergambar;
+  const letak = catatLetak();
+  if (pindah) kotakLama = null;
+  const tanda = '<i class="tanda" data-letak="tanda"></i>';
 
   app.innerHTML = `<div class="rangka">
     <aside class="sisi">${merek}
-      <label class="pilihbulan"><span>Bulan report</span><select id="bulan" aria-label="Bulan report">
-        ${semua.map((b) => `<option value="${b}" ${b == D.bulan ? "selected" : ""}>${namaBulan(b)}</option>`).join("")}
-        <option value="+">Bulan lain…</option></select></label>
+      <div class="pilihbulan"><span>Bulan report</span>
+        <button id="bulan" popovertarget="kalenderbulan" aria-label="Bulan report: ${namaBulan(D.bulan)}. Ganti bulan">${ikon("tanggal", 18)}<b>${namaBulan(D.bulan)}</b>${ikon("kanan", 15)}</button></div>
       <nav class="langkah" aria-label="Langkah">
-        ${statusLangkah().map((x, i) => `<button data-l="${i}" class="${x.c}" ${i === langkah ? 'aria-current="step"' : ""}>
-          <span class="no">${x.c == "ok" ? ikon("cek", 17) : i + 1}</span><span class="nm">${x.n}</span><small>${x.k}</small></button>`).join("")}
+        ${status.map((x, i) => `<button data-l="${i}" class="${x.c}" ${i === langkah ? 'aria-current="step"' : ""}>${i === langkah ? tanda : ""}
+          <span class="no ${statusLama && x.c == "ok" && statusLama[i] != "ok" ? "jadi" : ""}">${x.c == "ok" ? ikon("cek", 17) : i + 1}</span><span class="nm">${x.n}</span><small>${x.k}</small></button>`).join("")}
       </nav>
       <div class="bawah">
-        <button data-ie title="Projection" aria-label="Projection" ${langkah == "ie" ? 'aria-current="page"' : ""}>${ikon("mesin")}<span>Projection</span></button>
-        <button id="kamus" title="Kamus nama" aria-label="Kamus nama" ${langkah == "k" ? 'aria-current="page"' : ""}>${ikon("buku")}<span>Kamus nama</span></button>
+        <button data-ie title="Projection" aria-label="Projection" ${langkah == "ie" ? 'aria-current="page"' : ""}>${langkah == "ie" ? tanda : ""}${ikon("mesin")}<span>Projection</span></button>
+        <button id="kamus" title="Kamus nama" aria-label="Kamus nama" ${langkah == "k" ? 'aria-current="page"' : ""}>${langkah == "k" ? tanda : ""}${ikon("buku")}<span>Kamus nama</span></button>
         <button id="keluar" title="Keluar" aria-label="Keluar">${ikon("keluar")}<span>Keluar</span></button>
       </div>
     </aside>
-    <main><div class="isi ${pindah ? "baru-buka" : ""}">${html()}</div></main></div>
-    <dialog id="dlg"><form class="tumpuk"><h2>Buka bulan lain</h2>
-      <label>Bulan report<br><input type="month" id="bulanbaru" required min="2020-01" max="2099-12" placeholder="2026-11" style="width:100%"></label>
-      <div class="baris"><button class="u">Buka</button><button type="button" id="batal">Batal</button></div></form></dialog>`;
+    <main><div class="isi ${pindah ? "baru-buka" : ""} ${mundur ? "mundur" : ""}">${html()}</div></main></div>
+    <div id="kalenderbulan" popover role="dialog" aria-label="Pilih bulan report"></div>`;
 
   pasangKerangka();
   pasang();
   tergambar = langkah;
   scrollTo(0, pindah ? 0 : gulir);
   if (gulirModel && $(".pilihmodel")) $(".pilihmodel").scrollTop = gulirModel;
+
+  const isi = [langkah, modelPilih, caraIsi, !!pratinjau, !!ubahan, ieModel, ieFile?.token].join("|");
+  if (!pindah && isi != isiLama) $(".dua > section")?.classList.add("ganti");
+  isiLama = isi;
+  statusLama = status.map((x) => x.c);
+  kotakLama = new Set(D.gedung.flatMap((g) => D.ada[g].map((h) => g + h)));
+  gerakkan(letak, pindah);
+  hidupkan(app);
+  if (pindah && !tenang.matches) $$("[data-naik]").forEach(hitungNaik);
 }
 
 function pasangKerangka() {
-  const dlg = $("#dlg");
-  $("#bulan").onchange = (e) => {
-    const b = e.target.value;
-    if (b != "+") return jalan(() => buka(b));
-    e.target.value = D.bulan;
-    dlg.showModal();
-  };
-  $("#batal").onclick = () => dlg.close();
-  $("form", dlg).onsubmit = (e) => {
-    e.preventDefault();
-    const b = $("#bulanbaru").value;
-    if (!POLA_BULAN.test(b)) return kabar("Tulis bulan seperti 2026-11.", true);
-    dlg.close();
-    jalan(() => buka(b));
-  };
+  pasangKalenderBulan();
   $("#kamus").onclick = () =>
     jalan(async () => {
       K = await api("kamus");
       langkah = "k";
-    });
-  $$("[data-ie]").forEach((b) => (b.onclick = () => jalan(bukaIe, b)));
+    }, null, "Membuka Kamus nama");
+  $$("[data-ie]").forEach((b) => (b.onclick = () => jalan(bukaIe, null, "Membuka Projection")));
   $("#keluar").onclick = async () => {
     try {
       await api("keluar", { method: "POST" });
@@ -266,6 +437,76 @@ function pasangKerangka() {
         gambar();
       }),
   );
+}
+
+/** Dua belas bulan dalam satu tahun, beserta rasio Actual bulan yang report-nya sudah dibuat. */
+function htmlKalenderBulan(tahun) {
+  const kini = hariIni().slice(0, 7);
+  const kotak = (nama, i) => {
+    const b = `${tahun}-${String(i + 1).padStart(2, "0")}`;
+    const x = daftar.find((y) => y.bulan == b);
+    const ket = x?.rasio ? persen(x.rasio[2], 1) : x || (b == D.bulan && D.file.length) ? "Belum jadi" : "";
+    return `<button data-bln="${b}" class="${x?.rasio ? "jadi" : ket ? "ada" : ""} ${b > kini ? "nanti" : ""}" ${b == D.bulan ? 'aria-current="true"' : ""}
+      aria-label="${nama} ${tahun}${x?.rasio ? `, rasio Actual ${ket}` : ket ? ", report belum jadi" : ""}">${nama}<small>${ket}</small></button>`;
+  };
+  return `<div class="tahun"><button class="t" data-tahun="-1" aria-label="Tahun sebelumnya" ${tahun <= 2020 ? "disabled" : ""}>${ikon("kiri", 18)}</button>
+      <h2 aria-live="polite">${tahun}</h2><button class="t" data-tahun="1" aria-label="Tahun berikutnya" ${tahun >= 2099 ? "disabled" : ""}>${ikon("kanan", 18)}</button></div>
+    <div class="duabelas">${BULAN.map(kotak).join("")}</div>
+    <p class="kecil redup">Angka persen adalah rasio Actual dari report yang sudah dibuat.</p>`;
+}
+
+/** Kalender pemilih bulan di bawah tombol bulan. Panah keyboard berpindah bulan, juga melewati tahun. */
+function pasangKalenderBulan() {
+  const kal = $("#kalenderbulan");
+  const tombol = $("#bulan");
+  let tahun = 0;
+  const isi = (t, fokus) => {
+    const arah = tahun && Math.sign(t - tahun);
+    tahun = t;
+    kal.innerHTML = htmlKalenderBulan(tahun);
+    if (arah && !tenang.matches)
+      $(".duabelas", kal).animate([{ opacity: 0, transform: `translateX(${arah * 28}px)` }, { opacity: 1, transform: "none" }], { duration: 240, easing: LEMBUT });
+    $$("[data-tahun]", kal).forEach(
+      (b) =>
+        (b.onclick = () => {
+          isi(tahun + +b.dataset.tahun);
+          $(`[data-tahun="${b.dataset.tahun}"]`, kal).focus();
+        }),
+    );
+    $$("[data-bln]", kal).forEach(
+      (b) =>
+        (b.onclick = () => {
+          const pilih = b.dataset.bln;
+          kal.hidePopover();
+          if (pilih != D.bulan) jalan(() => buka(pilih), null, `Membuka ${namaBulan(pilih)}`);
+        }),
+    );
+    if (fokus) $(`[data-bln="${fokus}"]`, kal)?.focus();
+  };
+  kal.onbeforetoggle = (e) => {
+    if (e.newState != "open") return;
+    const r = tombol.getBoundingClientRect();
+    kal.style.left = Math.max(12, Math.min(r.left, innerWidth - 352)) + "px";
+    kal.style.top = Math.max(12, Math.min(r.bottom + 8, innerHeight - 380)) + "px";
+    tahun = 0;
+    isi(+D.bulan.slice(0, 4));
+  };
+  kal.ontoggle = (e) => {
+    tombol.setAttribute("aria-expanded", e.newState == "open");
+    if (e.newState == "open") $("[aria-current]", kal).focus();
+  };
+  kal.onkeydown = (e) => {
+    const geser = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3 }[e.key];
+    const b = e.target.dataset.bln;
+    if (!geser || !b) return;
+    e.preventDefault();
+    const n = +b.slice(0, 4) * 12 + +b.slice(5) - 1 + geser;
+    const t = Math.floor(n / 12);
+    if (t < 2020 || t > 2099) return;
+    const tuju = `${t}-${String((n % 12) + 1).padStart(2, "0")}`;
+    if (t != tahun) isi(t, tuju);
+    else $(`[data-bln="${tuju}"]`, kal).focus();
+  };
 }
 
 const kepala = (judul, isi, tombol = "") => `<header class="kepala"><div><h1>${judul}</h1><p class="redup">${isi}</p></div>${tombol}</header>`;
@@ -326,20 +567,21 @@ const hariLewat = () => D.hari.filter((h) => isoHari(h) <= hariIni());
 function htmlFile() {
   const kurang = [!D.lpd && "LPD bulan ini", !D.acuan && "report bulanan terakhir"].filter(Boolean);
   const berisi = D.gedung.filter((g) => D.ada[g].length);
-  const kartu = (ok, judul, isi) =>
-    `<div><span class="bulat ${ok ? "ok" : ""}">${ikon(ok ? "cek" : "awas")}</span><div><h3>${judul}</h3><p class="kecil redup putus">${isi}</p></div></div>`;
+  const bagian = (ok, judul, isi, ket = "") =>
+    `<div class="${ok ? "ok" : ""}"><h3>${judul}${ikon(ok ? "cek" : "awas", 18)}</h3><p class="putus">${isi}</p>${ket ? `<p class="kecil redup">${ket}</p>` : ""}</div>`;
   return `${kepala(`File ${namaBulan(D.bulan)}`, "Jenis dan gedung dikenali dari isi file, jadi nama file bebas. Daily boleh diunggah bertahap sepanjang bulan.", D.siap ? lanjut(langkahBerikut()) : "")}
   <div class="syarat">
-    ${kartu(D.lpd, "LPD", D.lpd ? `${esc(D.lpd.nama)}<br>${D.lpd.model} model, ${angka(D.lpd.qty)} pasang` : "Belum ada")}
-    ${kartu(D.acuan, "Report acuan", D.acuan ? esc(D.acuan) : "Belum ada. Unggah report bulanan terakhir")}
-    ${kartu(berisi.length == D.gedung.length, "Daily", berisi.length ? `${berisi.length} dari ${D.gedung.length} gedung sudah ada datanya` : "Belum ada")}
+    ${bagian(D.lpd, "LPD", D.lpd ? esc(D.lpd.nama) : "Belum ada", D.lpd ? `${D.lpd.model} model, ${angka(D.lpd.qty)} pasang` : "")}
+    ${bagian(D.acuan, "Report acuan", D.acuan ? esc(D.acuan) : "Belum ada", D.acuan ? "" : "Unggah report bulanan terakhir")}
+    ${bagian(berisi.length == D.gedung.length, "Daily", berisi.length ? `${berisi.length} dari ${D.gedung.length} gedung` : "Belum ada", berisi.length ? `Sudah ada: ${berisi.join(", ")}` : "")}
   </div>
-  <div class="jatuh" id="jatuh">${
+  <div class="jatuh ${maju ? "bekerja" : ""}" id="jatuh">${maju ? meja() : pola()}${
     maju
-      ? `<h3>Membaca ${maju.i} dari ${maju.n}</h3><p class="redup putus">${esc(maju.t)}</p><div class="maju"><i style="width:${(maju.i / maju.n) * 100}%"></i></div>`
-      : `${ikon("unggah", 34)}<h3>Tarik file ke sini</h3><p class="redup">LPD, report bulanan, dan daily Gedung ${D.gedung.join(", ")}. Excel (.xlsx) atau satu ZIP.</p>
+      ? `<h3 data-maju="judul">${teksMaju()}</h3><p class="redup putus" data-maju="nama">${esc(maju.t)}</p><div class="maju"><i style="width:${lebarMaju()}%"></i></div>`
+      : `<h3>Tarik file ke sini</h3><p class="redup">LPD, report bulanan, dan daily Gedung ${D.gedung.join(", ")}. Excel (.xlsx) atau satu ZIP.</p>
          <button class="u">Pilih file</button><input type="file" multiple accept=".xlsx,.xlsm,.zip" hidden>`
   }</div>
+  ${D.acuan_galat ? pesan(`Report ${namaBulan(D.acuan_galat)} yang tersimpan di server tidak bisa dibuka, kemungkinan karena terenkripsi. Unggah file report ${namaBulan(D.acuan_galat)} di sini untuk dijadikan acuan.`) : ""}
   ${tolak.length ? pesan(tolak.map(esc).join("<br>")) : ""}
   ${kurang.length && D.file.length ? pesan(`Masih perlu: ${kurang.join(" dan ")}.`) : ""}
   ${htmlKalender()}
@@ -352,10 +594,10 @@ function htmlKalender() {
     const ada = D.ada[g].includes(h);
     const nanti = !ada && isoHari(h) > hariIni();
     const ket = ada ? "ada" : nanti ? "belum waktunya" : "belum ada";
-    return `<td><button data-g="${g}" data-h="${h}" class="${ada ? "ada" : nanti ? "nanti" : ""}" aria-pressed="${sel?.g == g && sel?.h == h}"
+    return `<td><button data-g="${g}" data-h="${h}" class="${ada ? "ada" : nanti ? "nanti" : ""} ${ada && kotakLama && !kotakLama.has(g + h) ? "baru" : ""}" style="--h:${h}" aria-pressed="${sel?.g == g && sel?.h == h}"
       title="Gedung ${g}, ${h} ${namaBulan(D.bulan)}: ${ket}" aria-label="Gedung ${g} tanggal ${h}: ${ket}">${ada ? "✓" : "–"}</button></td>`;
   };
-  return `<section class="panel tumpuk"><div><h2>Kelengkapan daily</h2>
+  return `<section class="panel tumpuk"><div class="judul"><h2>Kelengkapan daily</h2>
     <p class="redup">Senin sampai Sabtu. Klik satu kotak untuk melihat filenya. Komponen yang hanya jalan di tanggal kosong akan tertulis Manual.</p></div>
     <div class="gulir"><table class="kal"><thead><tr><th></th>${D.hari.map((h) => `<th>${h}</th>`).join("")}</tr></thead>
     <tbody>${D.gedung.map((g) => `<tr><th>Gedung ${g}<small>${lewat.filter((h) => D.ada[g].includes(h)).length} dari ${lewat.length} hari</small></th>${D.hari.map((h) => kotak(g, h)).join("")}</tr>`).join("")}</tbody></table></div>
@@ -380,17 +622,17 @@ function htmlDaftarFile() {
 
 const centang = (x) => `<td><input type="checkbox" data-centang="${x.id}" ${dicentang.has(x.id) ? "checked" : ""} aria-label="Pilih ${esc(x.nama)}"></td>`;
 const barPilih = () => `<div class="baris pilihbar"><label><input type="checkbox" data-semua>Pilih semua</label><span class="redup" data-jumlah aria-live="polite"></span>
-  ${maju ? `<span class="putus">Membaca ${maju.i} dari ${maju.n}: ${esc(maju.t)}</span>` : ""}
+  ${maju ? `<span data-maju="judul">${teksMaju()}</span>` : ""}
   <span class="baris" ${maju ? "hidden" : ""}><button class="t" data-bacapilih>Baca ulang yang dipilih</button><button class="t" data-hapuspilih>Hapus yang dipilih</button></span></div>`;
 const kapan = (x) => `<td class="kecil redup" style="white-space:nowrap">${waktu(x.waktu)}</td>`;
 const aksiFile = (x) =>
   `<td class="aksi">${x.asli_dihapus ? "" : `<button class="t" data-baca="${x.id}">${x.jenis || x.galat ? "Baca ulang" : "Baca"}</button>`}<button class="t" data-hapus="${x.id}" aria-label="Hapus ${esc(x.nama)}">Hapus</button></td>`;
 
 function htmlBelumTerbaca(file) {
-  const isi = (x) => `<tr>${centang(x)}<td class="putus">${esc(x.nama)}</td>
+  const isi = (x) => `<tr data-letak="f${x.id}">${centang(x)}<td class="putus">${esc(x.nama)}</td>
     <td><span class="cap ${x.galat ? "salah" : "awas"}">${x.galat ? "Gagal dibaca" : "Belum dibaca"}</span></td>
     <td class="kecil" ${x.galat ? 'style="color:var(--salah)"' : ""}>${esc(x.galat || "Tekan Baca untuk membacanya.")}</td>${kapan(x)}${aksiFile(x)}</tr>`;
-  return `<section class="panel tumpuk" id="belumterbaca"><div><h2>Belum terbaca (${file.length})</h2>
+  return `<section class="panel tumpuk" id="belumterbaca"><div class="judul"><h2>Belum terbaca (${file.length})</h2>
     <p class="redup">File ini tersimpan, tetapi datanya belum dipakai di report.</p></div>${barPilih()}
     <div class="gulir"><table class="daftar"><thead><tr><th></th><th>File</th><th>Status</th><th>Sebab</th><th>Diunggah</th><th></th></tr></thead><tbody>${file.map(isi).join("")}</tbody></table></div></section>`;
 }
@@ -400,12 +642,12 @@ function htmlTerbaca(file) {
   for (const x of file) jumlah[namaJenis(x)] = (jumlah[namaJenis(x)] || 0) + 1;
   if (!jumlah[jenisFile]) jenisFile = "";
   const chip = (j, teks, n) => `<button data-j="${esc(j)}" aria-pressed="${j == jenisFile}">${esc(teks)} <span>${n}</span></button>`;
-  const isi = (x) => `<tr data-jenis="${esc(namaJenis(x))}">${centang(x)}
+  const isi = (x) => `<tr data-letak="f${x.id}" data-jenis="${esc(namaJenis(x))}">${centang(x)}
     <td class="putus">${esc(x.nama)}${x.asli_dihapus ? '<br><span class="kecil redup">Excel asli sudah dihapus, datanya tetap dipakai</span>' : ""}</td>
     <td><span class="cap">${esc(namaJenis(x))}</span></td>
     <td>${rentang(x.tgl)}${x.luar ? ' <span class="cap awas">di luar bulan ini</span>' : ""}</td>
     <td class="redup">${esc(x.ket || "")}</td>${kapan(x)}${aksiFile(x)}</tr>`;
-  return `<section class="panel tumpuk" id="terbaca"><div><h2>Sudah terbaca (${file.length})</h2>
+  return `<section class="panel tumpuk" id="terbaca"><div class="judul"><h2>Sudah terbaca (${file.length})</h2>
     ${D.simpan_hari ? `<p class="redup kecil">Excel daily asli dihapus otomatis ${D.simpan_hari} hari setelah bulan berakhir, kalau report-nya sudah dibuat. Datanya tetap tersimpan.</p>` : ""}</div>
     <div class="saring" id="jenis">${chip("", "Semua", file.length)}${Object.entries(jumlah).sort().map(([j, n]) => chip(j, j, n)).join("")}</div>${barPilih()}
     <div class="gulir"><table class="daftar"><thead><tr><th></th><th>File</th><th>Jenis</th><th>Tanggal data</th><th>Isi</th><th>Diunggah</th><th></th></tr></thead><tbody>${file.map(isi).join("")}</tbody></table></div></section>`;
@@ -496,10 +738,23 @@ function pasangCentang(bagian) {
   return segar;
 }
 
-/** Gambar kemajuan membaca atau mengirim file. */
-function tampilMaju(i, n, t) {
-  maju = { i, n, t };
-  gambar();
+const teksMaju = () => `${maju.tahap == "kirim" ? "Mengirim" : "Membaca"} ${maju.i} dari ${maju.n}`;
+/** Saat mengunggah, mengirim mengisi separuh pertama bilah dan membaca separuh kedua. */
+const lebarMaju = () => {
+  const p = ((maju.i - 0.5) / maju.n) * 100;
+  return maju.tahap ? p / 2 + (maju.tahap == "baca" ? 50 : 0) : p;
+};
+
+/** Tampilkan kemajuan membaca atau mengirim file. Digambar sekali, lalu diperbarui di tempat supaya bilahnya bergerak halus. */
+function tampilMaju(i, n, t, tahap = "") {
+  maju = { i, n, t, tahap };
+  document.body.classList.remove("tunggu");
+  if (langkah !== 0) return;
+  const bilah = $("#jatuh .maju i");
+  if (!bilah) return gambar();
+  $$("[data-maju=judul]").forEach((e) => (e.textContent = teksMaju()));
+  $("[data-maju=nama]").textContent = t;
+  bilah.style.width = lebarMaju() + "%";
 }
 
 /** Baca ulang beberapa file satu per satu. Satu file gagal tidak menghentikan yang lain. */
@@ -528,9 +783,10 @@ function bacaUlang(file) {
         gambar();
       }
     }
-    if (terputus) return kabar(`Sebagian file belum dibaca. ${terputus}`, true);
     const lewat = file.length - antre.length;
-    kabarBaca(antre, lewat ? ` ${lewat} dilewati karena Excel aslinya sudah dihapus.` : "");
+    if (terputus) kabar(`Sebagian file belum dibaca. ${terputus}`, true);
+    else kabarBaca(antre, lewat ? ` ${lewat} dilewati karena Excel aslinya sudah dihapus.` : "");
+    return false;
   });
 }
 
@@ -554,7 +810,7 @@ function kirim(files) {
     tolak = [];
     try {
       for (const [i, f] of files.entries()) {
-        tampilMaju(i + 1, files.length, "Mengirim " + f.name);
+        tampilMaju(i + 1, files.length, f.name, "kirim");
         const isi = new FormData();
         isi.append("file", f);
         const r = await apiBulan("/unggah", { method: "POST", body: isi });
@@ -562,7 +818,7 @@ function kirim(files) {
         tolak.push(...r.tolak);
       }
       for (const [i, x] of antre.entries()) {
-        tampilMaju(i + 1, antre.length, x.nama);
+        tampilMaju(i + 1, antre.length, x.nama, "baca");
         catatDuplikat(await apiBulan("/baca/" + x.id, { method: "POST" }));
       }
     } finally {
@@ -574,6 +830,7 @@ function kirim(files) {
       }
     }
     kabarBaca(antre);
+    return false;
   });
 }
 addEventListener("beforeunload", (e) => {
@@ -666,7 +923,7 @@ function htmlIsiModel() {
   }
   const opsi = (l) => l.map((y) => `<option value="${esc(y)}">`).join("");
   const isi = {
-    pfc: `<div class="jatuh" id="jatuhpfc">${ikon("unggah", 32)}<h3>Tarik PFC ke sini</h3><p class="redup">Satu file PDF. Komponen, pcs, dan Dev dibaca otomatis.</p><button class="u">Pilih PDF</button><input type="file" accept=".pdf" hidden></div>`,
+    pfc: `<div class="jatuh" id="jatuhpfc">${pola()}<h3>Tarik PFC ke sini</h3><p class="redup">Satu file PDF. Komponen, pcs, dan Dev dibaca otomatis.</p><button class="u">Pilih PDF</button><input type="file" accept=".pdf" hidden></div>`,
     samakan: `<form class="tumpuk" data-aksi="samakan" data-kunci="dari"><label><b>Komponennya sama dengan model mana?</b><br><span class="redup">Komponen dan Dev disalin, modelnya tetap terpisah.</span>
       <input type="text" list="opsi" placeholder="Ketik nama model" required style="width:100%;margin-top:8px"></label><datalist id="opsi">${opsi(D.blok)}</datalist><div><button class="u">Samakan</button></div></form>`,
     beda: `<form class="tumpuk" data-aksi="beda" data-kunci="nama"><label><b>Di report tertulis sebagai apa?</b><br><span class="redup">Modelnya sudah ada di report, hanya penulisannya berbeda.</span>
@@ -736,7 +993,7 @@ function pasangModel() {
       jalan(async () => {
         pratinjau = await apiBulan("/pfc", { method: "POST", body: isi });
         pratinjau.sunting = bahanSunting(pratinjau.komp);
-      }, $("#jatuhpfc button"));
+      }, $("#jatuhpfc button"), "Membaca PFC");
     });
 }
 
@@ -746,7 +1003,7 @@ const daftarSaran = (v) => (v.saran ? v.saran.split("; ") : []);
 function kartuNama(v, id) {
   const s = daftarSaran(v);
   const urut = [...v.daftar.filter((x) => s.includes(x)), ...v.daftar.filter((x) => !s.includes(x))];
-  return `<article class="panel tanya" data-id="${id}" data-saran="${s.length ? "saran" : "tanpa"}">
+  return `<article class="panel tanya" data-letak="${esc(kunciKartu(v))}" data-id="${id}" data-saran="${s.length ? "saran" : "tanpa"}">
     <div class="tumpuk" style="align-content:start;gap:10px"><div><p class="kecil redup">Tertulis di daily</p><h2 class="putus">${esc(v.nama)}</h2>
       <p>${v.model ? `Model di daily: <b>${esc(v.model_daily)}</b><br>Dicocokkan ke komponen ${esc(v.model)}` : "Nama model"}</p></div>${v.sebab ? pesan(`${esc(v.sebab)} Kalau modelnya salah, betulkan itu dulu.`) : ""}<p class="kecil redup asal putus">${esc(v.contoh)}</p></div>
     <div class="tumpuk pilihnama" style="gap:12px;align-content:start"><div class="baris jarak"><h3>${s.length ? "Apakah ini maksudnya?" : "Pilih yang dimaksud"}</h3>
@@ -881,7 +1138,7 @@ function pasangPfcNama(k, v, lengkapi) {
     jalan(async () => {
       const { nama, komp, terlewat } = await apiBulan("/pfc", { method: "POST", body: isi });
       pfcNama = { kartu: kunciKartu(v), nama, komp, terlewat };
-    }, tombol);
+    }, tombol, "Membaca PFC");
   };
   const kotak = $(".daftarpfc", k);
   if (!kotak) return;
@@ -921,6 +1178,9 @@ function htmlReport() {
   const h = D.hasil;
   const judul = `Report ${namaBulan(D.bulan)}`;
   if (!D.siap) return kepala(judul, "Rasio dan file Excel hasil.") + belumSiap();
+  if (membuat)
+    return `${kepala(judul, "Jangan tutup halaman ini sampai selesai.")}
+      <section class="panel bekerja membuat" role="status">${meja()}<h2>Membuat report</h2><p class="redup">Mencocokkan daily, menghitung rasio, lalu menulis file Excel.</p><p class="kecil redup" data-detik></p></section>`;
   const b = D.butuh.length;
   const t = D.tanya.length;
   const siapBuat = !b && !t && (!h || h.usang);
@@ -943,7 +1203,7 @@ function htmlReport() {
 
 function htmlHasil(h) {
   const meter = (nama, x, kelas = "") =>
-    `<div class="${kelas}"><p class="redup">${nama}</p><strong>${persen(x)}</strong><div class="meter"><i style="width:${Math.min(100, x * 100)}%"></i></div></div>`;
+    `<div class="${kelas}"><p class="redup">${nama}</p><strong data-naik="${x}">${persen(x)}</strong><div class="meter"><i style="width:${Math.min(100, x * 100)}%"></i></div></div>`;
   const lalu = daftar.filter((x) => x.rasio && x.bulan < D.bulan).sort((a, b) => (a.bulan < b.bulan ? 1 : -1))[0];
   const selisih = lalu ? (h.rasio[2] - lalu.rasio[2]) * 100 : 0;
   const poin = Math.abs(selisih).toLocaleString("id-ID", { maximumFractionDigits: 2 });
@@ -962,7 +1222,7 @@ function htmlHasil(h) {
 function htmlTren() {
   const isi = daftar.filter((x) => x.rasio).sort((a, b) => (a.bulan < b.bulan ? -1 : 1)).slice(-12);
   if (isi.length < 2) return "";
-  return `<section class="panel tumpuk"><div><h2>Rasio Actual per bulan</h2><p class="redup">Skala 0 sampai 100%. Klik batang untuk membuka bulannya.</p></div>
+  return `<section class="panel tumpuk"><div class="judul"><h2>Rasio Actual per bulan</h2><p class="redup">Skala 0 sampai 100%. Klik batang untuk membuka bulannya.</p></div>
     <div><div class="tren">${isi.map((x) => `<button data-b="${x.bulan}" ${x.bulan == D.bulan ? 'aria-current="true"' : ""} aria-label="${namaBulan(x.bulan)}: Actual ${persen(x.rasio[2])}"
       title="${namaBulan(x.bulan)}&#10;Actual ${persen(x.rasio[2])}&#10;Dev ${persen(x.rasio[0])}&#10;IE ${persen(x.rasio[1])}"><b>${persen(x.rasio[2], 1)}</b><i style="height:${Math.min(100, x.rasio[2] * 100) * 0.85}%"></i></button>`).join("")}</div>
     <div class="trenbln" aria-hidden="true">${isi.map((x) => `<span>${bulanPendek(x.bulan)}</span>`).join("")}</div></div></section>`;
@@ -972,7 +1232,7 @@ function htmlCatatan(warn) {
   if (!warn.length) return "";
   const grup = {};
   for (const [jenis, isi, lokasi] of warn) (grup[jenis] ??= []).push([isi, lokasi]);
-  return `<section class="panel"><h2 style="margin-bottom:12px">${warn.length} catatan</h2>${Object.entries(grup)
+  return `<section class="panel"><div class="judul"><h2>${warn.length} catatan</h2></div>${Object.entries(grup)
     .map(([k, l]) => `<details><summary>${ikon("kanan", 16)}${esc(k)} <span class="cap">${l.length}</span></summary>
       <ul>${l.map(([isi, lokasi]) => `<li class="putus">${esc(isi)}${lokasi ? ` <span class="kecil redup">${esc(lokasi)}</span>` : ""}</li>`).join("")}</ul></details>`)
     .join("")}</section>`;
@@ -981,20 +1241,22 @@ function htmlCatatan(warn) {
 function pasangReport() {
   const b = $("#buat");
   if (b)
-    b.onclick = () => {
-      const asli = b.textContent;
-      b.textContent = "Membuat report…";
+    b.onclick = () =>
       jalan(async () => {
+        membuat = true;
+        gambar();
         try {
           D = await apiBulan("/proses", { method: "POST" });
           daftar = await api("bulan");
-          tergambar = null; // putar animasi hasil
+          if (langkah === 3) tergambar = null; // putar animasi hasil
           kabar("Report selesai dibuat.");
-        } finally {
-          b.textContent = asli;
+        } catch (e) {
+          membuat = false;
+          if (D) gambar();
+          throw e;
         }
+        membuat = false;
       }, b);
-    };
   $$("[data-b]").forEach(
     (x) =>
       (x.onclick = () =>
@@ -1002,7 +1264,7 @@ function pasangReport() {
         jalan(async () => {
           await buka(x.dataset.b);
           langkah = 3;
-        })),
+        }, null, `Membuka ${namaBulan(x.dataset.b)}`)),
   );
 }
 
@@ -1031,7 +1293,7 @@ function htmlIe() {
   const dev = I.model.filter((x) => x.dev_kosong);
   const kelompok = [["Belum ada IE", I.model.filter((x) => !x.terisi)], ["Sudah ada IE", I.model.filter((x) => x.terisi)]];
   return `${judul}
-  <div class="jatuh" id="jatuhie">${ikon("unggah", 34)}<h3>Tarik file IE ke sini</h3><p class="redup">Excel (.xlsx) yang punya kolom MACHINE dan COMPONENT. Satu file untuk satu model.</p>
+  <div class="jatuh" id="jatuhie">${pola()}<h3>Tarik file IE ke sini</h3><p class="redup">Excel (.xlsx) yang punya kolom MACHINE dan COMPONENT. Satu file untuk satu model.</p>
     <button class="${ieFile ? "" : "u"}">Pilih file IE</button><input type="file" accept=".xlsx,.xlsm" hidden></div>
   <div class="dua"><div class="tumpuk" style="gap:10px"><input type="search" id="cariie" placeholder="Cari model" aria-label="Cari model">
     <div class="panel pilihmodel">${dev.length ? `<h3>Dev belum lengkap (${dev.length})</h3>${dev.map(kurangDev).join("")}` : ""}${kelompok.map(([n, x]) => (x.length ? `<h3>${n} (${x.length})</h3>${x.map(tombol).join("")}` : "")).join("")}<p class="kosong" hidden>Tidak ada yang cocok.</p></div></div>
@@ -1100,7 +1362,7 @@ function pasangIe() {
         ieFile = sebelum;
         throw e;
       }
-    }, $("#jatuhie button"));
+    }, $("#jatuhie button"), "Membaca file IE");
   });
   pasangCari($("#cariie"), $$("[data-iemodel]"), $(".pilihmodel .kosong"));
   $$("[data-iemodel]").forEach(
@@ -1136,7 +1398,7 @@ function pasangIe() {
         const { token, nama, terlewat } = await apiBulan("/pfc", { method: "POST", body: isi });
         const hasil = await apiBulan("/dev/cocok", { data: { token, model: ieModel } });
         ieFile = { dev: true, token, nama, terlewat, varian: [], n: 0, hasil };
-      }, $("#isidev"));
+      }, $("#isidev"), "Membaca PFC");
     };
   }
   if (ieFile) pasangCocokIe();
@@ -1207,15 +1469,15 @@ function pasangCocokIe() {
 function htmlKamus() {
   const berlaku = (r) => r.model || (r.jenis == "MODEL LPD" ? "nama model di LPD" : "nama model di daily");
   return `${kepala("Kamus nama", "Dipakai untuk semua bulan. Kalau ada yang salah, hapus barisnya, lalu sistem akan menanyakannya lagi.", `<div class="baris"><a class="tombol" href="api/kamus.xlsx">${ikon("unduh", 18)}Unduh Excel</a><button id="kembali">Kembali</button></div>`)}
-  <section class="panel tumpuk"><div class="baris jarak"><h2>${K.nama.length} nama</h2>${K.nama.length > 5 ? `<input type="search" id="carinama" placeholder="Cari nama atau model" aria-label="Cari nama atau model">` : ""}</div>
+  <section class="panel tumpuk"><div class="judul baris jarak"><h2>${K.nama.length} nama</h2>${K.nama.length > 5 ? `<input type="search" id="carinama" placeholder="Cari nama atau model" aria-label="Cari nama atau model">` : ""}</div>
     ${K.nama.length ? `<div class="gulir"><table class="daftar" id="tabelnama"><thead><tr><th>Nama di file</th><th>Artinya</th><th>Berlaku di model</th><th></th></tr></thead><tbody>${K.nama
       .map((r) => `<tr ${cari(r.nama, r.padanan, berlaku(r))}><td>${esc(r.nama)}</td><td>${r.ok == "OK" ? esc(r.padanan) : '<span class="cap">diabaikan</span>'}</td><td>${esc(berlaku(r))}</td><td class="aksi"><button class="t" data-idnama="${esc(r.id)}">Hapus</button></td></tr>`)
       .join("")}</tbody></table><p class="kosong" id="takada" hidden>Tidak ada yang cocok.</p></div>` : '<p class="kosong">Belum ada. Terisi sendiri saat Anda menjawab di langkah Nama.</p>'}</section>
-  ${K.tambahan.length ? `<section class="panel tumpuk"><div><h2>${K.tambahan.length} komponen tambahan</h2><p class="redup">Ditambahkan ke model yang sudah ada di report.</p></div>
+  ${K.tambahan.length ? `<section class="panel tumpuk"><div class="judul"><h2>${K.tambahan.length} komponen tambahan</h2><p class="redup">Ditambahkan ke model yang sudah ada di report.</p></div>
     <div class="gulir"><table class="daftar"><thead><tr><th>Model</th><th>Komponen</th><th class="n">Pcs</th><th>Dev</th><th></th></tr></thead><tbody>${K.tambahan
       .map((r, i) => `<tr><td>${esc(r.model)}</td><td>${esc(r.nama)}</td><td class="n">${r.pcs}</td><td><span class="cap ${r.dev}">${r.dev}</span></td><td class="aksi"><button class="t" data-hapuskomp="${i}">Hapus</button></td></tr>`)
       .join("")}</tbody></table></div></section>` : ""}
-  <section class="panel tumpuk"><h2>${K.model.length} model yang komponennya diisi lewat aplikasi</h2>
+  <section class="panel tumpuk"><div class="judul"><h2>${K.model.length} model yang komponennya diisi lewat aplikasi</h2></div>
     ${K.model.length ? `<div class="gulir"><table class="daftar"><thead><tr><th>Model</th><th>Sumber</th><th class="n">Komponen</th><th></th></tr></thead><tbody>${K.model
       .map((r) => `<tr><td>${esc(r.model)}</td><td>${esc(r.sumber)}</td><td class="n">${r.jumlah}</td><td class="aksi"><button class="t" data-hapusmodel="${esc(r.model)}">Hapus</button></td></tr>`)
       .join("")}</tbody></table></div>` : '<p class="kosong">Belum ada.</p>'}</section>`;
@@ -1243,8 +1505,10 @@ function pasangKamus() {
 /* ===================== mulai ===================== */
 addEventListener("hashchange", () => {
   const b = location.hash.slice(1);
-  if (D && b != D.bulan) jalan(() => buka(b));
+  if (D && b != D.bulan) jalan(() => buka(b), null, "Membuka bulan lain");
 });
+app.innerHTML = `<div class="memuatawal" role="status">${meja()}<h2>Membuka Auto Cutting</h2></div>`;
+hidupkan(app);
 mulai().catch((e) => {
   if (!$(".masuk")) app.innerHTML = `<main><div class="isi">${pesan(esc(e.message), "salah")}</div></main>`;
 });

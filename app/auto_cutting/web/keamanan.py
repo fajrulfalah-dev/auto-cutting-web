@@ -54,4 +54,5 @@ def _terlalu_besar(e):
 
 
 def _kesalahan_server(e):
-    return jsonify(pesan="Terjadi kesalahan di server. Detailnya ada di log server."), 500
+    jenis = type(getattr(e, "original_exception", None) or e).__name__
+    return jsonify(pesan=f"Terjadi kesalahan di server ({jenis}). Detailnya ada di log server."), 500
