@@ -7,7 +7,7 @@ from flask import Flask
 
 from ..konfigurasi import Konfigurasi
 from ..penyimpanan import Penyimpanan
-from . import akun, file, halaman, hasil, kamus, keamanan, model
+from . import akun, file, halaman, hasil, ie, kamus, keamanan, model
 from .konteks import Konteks
 
 
@@ -32,6 +32,6 @@ def buat_aplikasi(konfig: Konfigurasi) -> Flask:
     app.extensions["auto_cutting"] = Konteks(konfig, simpanan, password, password_acak=acak)
 
     keamanan.pasang(app)
-    for bagian in (halaman, akun, file, model, kamus, hasil):
+    for bagian in (halaman, akun, file, model, kamus, ie, hasil):
         app.register_blueprint(bagian.rute)
     return app

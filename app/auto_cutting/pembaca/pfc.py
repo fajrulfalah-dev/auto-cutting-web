@@ -105,7 +105,7 @@ def _baris_lanjutan(W: list[tuple], baris: list[tuple], kiri: float, batas: floa
         hasil.append((nomor, " ".join(x[4] for x in nama), int(pc[4]), w[3]))
 
 
-def _dev(mesin: list[str]) -> str:
+def mesin_ke_tanda(mesin: list[str]) -> str:
     """Prioritas mesin: OKC, lalu Laser, sisanya Manual."""
     m = " ".join(mesin).upper()
     if re.search(r"COMELZ|\bEMM?A\b|GBOS|WIN\s*-?G?\s*-?WING|WING.?WING", m):
@@ -144,7 +144,7 @@ def baca_pfc(path: str, terlewat: list[int] | None = None) -> list[tuple[str, in
             for no, nm, pc, ms in kotak:  # tanpa tabel daftar: tiap komponen punya kotak sendiri
                 if (no, nm) not in sudah:
                     sudah.add((no, nm))
-                    hasil.append((nm, pc, _dev(ms), ", ".join(ms)))
+                    hasil.append((nm, pc, mesin_ke_tanda(ms), ", ".join(ms)))
             if not kh:
                 continue
             tengah = lambda x: (x[1] + x[3]) / 2
@@ -227,7 +227,7 @@ def baca_pfc(path: str, terlewat: list[int] | None = None) -> list[tuple[str, in
                 if gabung and not mesin[no] and not hal.rotation:
                     mesin[no] = mesin_di_bawah(hal, j, jangkar)
             for no, nm, pc, _ in baris:
-                hasil.append((nm, pc, _dev(mesin[no]), ", ".join(mesin[no])))
+                hasil.append((nm, pc, mesin_ke_tanda(mesin[no]), ", ".join(mesin[no])))
     if terlewat is not None and terbaca:
         terlewat += sorted(set(range(1, max(terbaca))) - terbaca)
     if not ada_hal:

@@ -323,19 +323,19 @@ def pfc_gabung(
 
 
 TABEL = [  # (nama, pcs, mesin ketiga di kotaknya)
-    ("Toe Box", 2, "Comelz"),
-    ("Toe Box 2", 2, "Swing Arm"),
-    ("Vamp", 2, "Comelz"),
-    ("Vamp Overlay (First C/D)", 2, "Laser"),
-    ("Vamp Overlay (Second C/D)", 2, "Swing Arm"),
-    ("3 Stripes Lateral/ Medial", 4, "Comelz"),
+    ("Heel Tab", 2, "Comelz"),
+    ("Heel Tab 2", 2, "Swing Arm"),
+    ("Quarter", 2, "Comelz"),
+    ("Quarter Patch (First C/D)", 2, "Laser"),
+    ("Quarter Patch (Second C/D)", 2, "Swing Arm"),
+    ("2 Logo Lateral/ Medial", 4, "Comelz"),
 ]
 
 
 def pfc_nomor_kacau(path, nomor, geser=0):
     """PFC dua halaman; kolom nomor tabel di halaman pertama diganti `nomor` (None = tidak ada).
 
-    Teks "3 Vamp" berarti nomornya menempel ke nama. geser = nama tidak sejajar dengan nomornya.
+    Teks "3 Quarter" berarti nomornya menempel ke nama. geser = nama tidak sejajar dengan nomornya.
     """
     pdf = pymupdf.open()
     for awal, komp in ((1, TABEL), (7, [("Eyestay", 2, "Comelz")])):
@@ -417,6 +417,44 @@ def pfc_kotak(path, putar=0, nama_di_bawah=False, jarak=60):
     tulis(600, 670, "Cutting Die Specification (3)")
     pdf.save(str(path))
     return str(path)
+
+
+IE = [
+    ("COMELZ", ["Vamp", "Heel L/M (1st Cut)"]),
+    ("BEAM PRESS", ["Tongue Up"]),
+    ("LASER", ["Logo"]),
+    ("SKIVING", ["Vamp"]),
+]
+
+
+def ie(path, tata="biasa", model="RUNFALCON 6 M", isi=IE):
+    """File IE. tata "biasa": mesin digabung per kelompok. "lain": kolom dan judulnya berbeda."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Cutting"
+    if tata == "biasa":
+        ws["C4"], ws["E4"], ws["C5"], ws["E5"] = "Model", model, "Article", "Reguler"
+        ws["C11"], ws["D11"], ws["E11"] = "MACHINE", "NO", "COMPONENT"
+        n = 13
+        for mesin, komp in isi:
+            for i, k in enumerate(komp):
+                ws[f"C{n}"], ws[f"E{n}"] = None if i else mesin, k
+                n += 1
+        ws[f"E{n}"] = "Tersembunyi"
+        ws.row_dimensions[n].hidden = True
+        ws[f"C{n + 1}"], ws[f"C{n + 2}"], ws[f"E{n + 2}"] = "TOTAL", "COMELZ", "Ringkasan"
+    else:
+        ws["A1"] = f"Model : {model}"
+        ws["B3"], ws["F4"] = "NAMA KOMPONEN", "MESIN"
+        baris = [(m, k) for m, komp in isi for k in komp]
+        for n, (mesin, k) in enumerate(baris, 5):
+            ws[f"B{n}"], ws[f"F{n}"] = k, mesin
+    for judul, status in (("Lama", "hidden"), ("Bank Data", "visible")):
+        x = wb.create_sheet(judul)
+        x.append(["Machine", "Component"])
+        x.append(["LASER", "Vamp"])
+        x.sheet_state = status
+    return _simpan(wb, path)
 
 
 DAILY = dict(A=daily_a, C=daily_c, D=daily_d, E=daily_e, H=daily_h)

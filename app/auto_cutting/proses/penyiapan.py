@@ -6,6 +6,7 @@ import datetime as dt
 
 from ..aturan import GEDUNG, PADANAN_BAWAAN
 from ..nama import kunci, kunci_keluarga, padat, sama_model, teks
+from .ie import pasang_dev, pasang_ie
 from .pencocokan import cocokkan, petakan_lpd
 
 
@@ -19,11 +20,15 @@ def siapkan(
     lewati: list[str],
     tunda: list[str],
     tambahan: dict[str, list[list]],
+    ie: dict[str, dict],
+    dev: dict[str, dict],
 ) -> dict:
     """Siapkan semua data yang dibutuhkan tampilan dan pembuatan report.
 
     lpd: {model: qty}. rep: Acuan atau Report. daily: [(nama file, gedung, baris)].
     tambahan: {blok: [[komponen, pcs, dev]]} untuk blok yang sudah ada di report acuan.
+    ie: {blok: {komp: {nama: [tanda, nama di file IE]}}} yang disimpan lewat halaman Projection.
+    dev: bentuknya sama dengan ie, isinya dari PFC dan hanya untuk komponen yang Dev-nya kosong.
     Hasilnya kamus status S yang dilengkapi bertahap oleh fungsi-fungsi di bawah.
     Tanpa LPD atau report acuan, hanya bagian daily yang terisi.
     """
@@ -37,6 +42,8 @@ def siapkan(
     _tambah_komponen(S, tambahan)
     petakan_lpd(S)
     _pilah_model_baru(S, pustaka, lewati)
+    pasang_ie(rep, ie)
+    pasang_dev(rep, dev)
     _pilah_nama(S, tunda)
     return S
 

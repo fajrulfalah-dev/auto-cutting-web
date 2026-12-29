@@ -13,7 +13,8 @@ Menjalankan `app/server.py` membaca `pengaturan.env` dan membuka folder data. Me
 - **Mesin:** OKC = Comelz, EMMA, GBOS, Winwings. Prioritas Actual: OKC, lalu Laser, sisanya Manual.
 - **Tanda x:** pernah jalan sekali di mesin itu = x, berapa pun qty-nya.
 - **Daily:** Gedung A, C, D, E, H, formatnya beda-beda. Gedung E Comelz tanpa qty, jadi tercantum = jalan. Sheet tersembunyi = tidak jalan.
-- **Dev** model baru diambil dari PFC, setelah itu tetap. Pengguna boleh menyunting komponen model baru (nama, pcs, Dev, tambah, hapus) selama modelnya belum ada di report acuan. Untuk model yang sudah ada di report acuan, pengguna hanya boleh menambah komponen (nama, pcs, Dev) lewat langkah Nama; IE komponen itu kosong. **IE** tidak diubah.
+- **Dev** model baru diambil dari PFC, setelah itu tetap. Pengguna boleh menyunting komponen model baru (nama, pcs, Dev, tambah, hapus) selama modelnya belum ada di report acuan. Untuk model yang sudah ada di report acuan, pengguna hanya boleh menambah komponen (nama, pcs, Dev) lewat langkah Nama; IE komponen itu kosong.
+- **IE** di report acuan tidak diubah, kecuali lewat file IE yang dicocokkan dan disimpan pengguna di halaman Projection. Hanya komponen yang dicentang yang berubah. Nama yang tidak sama persis harus dicek pengguna dulu. Di halaman yang sama, **Dev yang kosong** boleh diisi dari PFC (`dev.json`, `pasang_dev`); Dev yang sudah ada di report acuan tidak pernah diganti.
 - **WIDE dan EXTRA WIDE** adalah model terpisah, jangan digabung dengan model reguler.
 - **Report asli tidak boleh ditimpa.** Format dan grafiknya harus tetap utuh di report hasil.
 - **Tampilan berbahasa Indonesia, tanpa CDN**, karena server bisa tanpa internet. Semua aset harus ada di `app/static/`.
@@ -26,13 +27,13 @@ Menjalankan `app/server.py` membaca `pengaturan.env` dan membuka folder data. Me
 - `app/auto_cutting/`: paket utama. Selain `web/`, tidak ada yang bergantung pada Flask.
   - `aturan.py`: gedung, mesin OKC, padanan nama bawaan.
   - `nama.py`: normalisasi dan pencocokan nama model dan komponen.
-  - `pembaca/`: baca LPD, PFC, daily, padanan. `berkas.py` mengenali jenis file.
+  - `pembaca/`: baca LPD, PFC, daily, padanan, IE. `berkas.py` mengenali jenis file.
   - `report/`: `lembar_xml.py` (edit XML), `bulanan.py` (`Report`), `acuan.py` (`Acuan`).
-  - `proses/`: `penyiapan.py` (`siapkan`), `pencocokan.py`, `pengisian.py` (`isi_report`).
+  - `proses/`: `penyiapan.py` (`siapkan`), `pencocokan.py`, `pengisian.py` (`isi_report`), `ie.py` (`bandingkan_ie`, `pasang_ie`, `pasang_dev`).
   - `keluaran/`: file Cek Data dan ekspor padanan.
   - `penyimpanan.py`, `pembersihan.py`, `konfigurasi.py`, `galat.py`.
   - `layanan.py`: menggabungkan simpanan dan proses untuk satu bulan.
-  - `web/`: `buat_aplikasi`, keamanan, dan rute per langkah (`file`, `model`, `kamus`, `hasil`).
+  - `web/`: `buat_aplikasi`, keamanan, dan rute per langkah (`file`, `model`, `kamus`, `ie`, `hasil`).
 - `app/static/`: tampilan, JavaScript polos tanpa build (`index.html`, `app.js`, `gaya.css`, `ikon.svg`). Tiap langkah punya pasangan fungsi `html...` (susun tampilan) dan `pasang...` (pasang kejadian). CSP melarang skrip dan `onclick` di dalam HTML.
 - `tests/`: tes dengan file tiruan dari `contoh.py`.
 - `mulai-windows.bat`, `mulai-linux.sh`, `Dockerfile`, `docker-compose.yml`, `auto-cutting.service`: cara menjalankan.
@@ -48,7 +49,7 @@ Pasang `requirements-dev.txt`, lalu dari root: `python -m pytest`, `python -m bl
 3. **Nama:** nama model atau komponen daily yang belum dikenal dijawab pengguna dan masuk ke kamus yang berlaku untuk semua bulan. Komponen yang belum terdaftar bisa ditambahkan ke modelnya dari sini (aksi `tambah`), atau beberapa sekaligus dari PFC (aksi `lengkapi`).
 4. **Report:** `siapkan` → `isi_report` → `tulis_cek`, menghasilkan `Report_Auto_Cutting_YYYY-MM.xlsx` dan `Cek_Data_YYYY-MM.xlsx`.
 
-`siapkan` dipakai dua kali: dengan `Acuan` (ringkasan ringan, untuk tampilan) dan `Report` (file penuh, saat membuat report). `tambah_blok` dan `tambah_komponen` di kedua kelas harus tetap sejalan.
+`siapkan` dipakai dua kali: dengan `Acuan` (ringkasan ringan, untuk tampilan) dan `Report` (file penuh, saat membuat report). `tambah_blok`, `tambah_komponen`, `isi_ie`, dan `isi_dev` di kedua kelas harus tetap sejalan.
 
 ## Sumber data
 
@@ -56,6 +57,7 @@ Pasang `requirements-dev.txt`, lalu dari root: `python -m pytest`, `python -m bl
 |---|---|
 | LPD | Sheet `PO Details`, qty dijumlah per `MODEL NAME` |
 | PFC | PDF, halaman `Cutting Die Specification`, mesin di bawah tulisan `Cutt. Machine`, `Cutt Machine`, atau `Cutting Machine`. Judul kotak bisa terpisah (`12` lalu `Collar Lining`) atau menyatu (`12-Collar Lining`). Kalau tidak ada tabel daftar komponen, tiap kotak dibaca sendiri (`pfc_kotak.py`). PDF hasil scan ditolak |
+| IE | Excel, sheet terlihat yang punya judul kolom mesin (`MACHINE`/`MESIN`) dan komponen (`COMPONENT`/`KOMPONEN`), posisinya bebas. Mesin persiapan (Skiving, Punching, dan sejenisnya) dilewati. Tiap sheet jadi satu pilihan, misalnya reguler dan leather |
 | Daily A | Semua sheet berawalan `COM LAS` |
 | Daily C | `COMELZ&LASER` dan sheet berawalan `GBOS`; spasi dan tanda baca diabaikan (`COMELZ LASER`, `G BOS`) |
 | Daily D | `COMELZ A`, `COMELZ B`, dan `DATA` (Laser dan OKC selain Comelz). Tanpa isi di `COMELZ A`/`B`, Comelz juga dari `DATA`. Hari tanpa OKC dan Laser tetap diterima |
@@ -69,15 +71,15 @@ Yang juga tidak dihitung: baris tersembunyi, hasil kosong atau 0, dan tanggal di
 - Report diedit langsung di XML-nya (kelas `Lembar` dan `Report`, memakai lxml) supaya format dan grafik utuh. **Jangan buka lalu simpan report dengan openpyxl.** openpyxl hanya untuk membaca input dan membuat file Cek Data dan padanan.
 - Sheet: sheet bulan (blok komponen per model), `Data Cutting`, `Summary`, `ALL Monthly`. Nama sheet boleh berakhiran, misalnya `Data Cutting-UP` (`sheet_data_cutting`).
 - Kolom sheet bulan: C komponen, D pcs, E/F/G Dev, H/I/J IE, K/L/M Actual (urutan OKC/Laser/Manual).
-- Blok baru ditaruh paling bawah supaya baris lama tidak bergeser. Kalau baris `Data Cutting` bertambah, `_geser` menyesuaikan rujukannya.
-- Hijau di `Data Cutting` hanya untuk model baru bulan ini. `isi_lpd` menghapus hijau dari acuan bulan lain.
+- Model baru ditempatkan menurut abjad (`posisi_abjad`), di sheet bulan (`tambah_blok`) maupun `Data Cutting` (`_urutkan_baru`). Urutan model lama tidak diubah. Kalau baris `Data Cutting` bertambah, `_geser` menyesuaikan rujukannya.
+- Hijau di `Data Cutting` hanya untuk model baru bulan ini. `isi_lpd` menghapus hijau dari acuan bulan lain, juga hijau di nama model pada sheet bulan (`_hapus_hijau_blok`).
 - Komponen tambahan disisipkan di akhir bloknya. `_sisipkan_baris` menggeser baris di bawahnya beserta rumus, format, gambar, dan rujukan dari `Data Cutting`, `Summary`, `ALL Monthly`.
 - `hitung` menulis ulang hasil rumus supaya angka langsung terlihat. Kalau rumus diubah, `hitung` harus ikut diubah.
 
 ## Penyimpanan (folder data)
 
-- `kamus.json` (padanan nama), `model_baru.json` (komponen model baru), dan `komponen_tambahan.json` (komponen yang ditambahkan ke model yang sudah ada di report) berlaku untuk semua bulan.
-- `bulan/YYYY-MM/`: `status.json`, `file/` (unggahan asli dengan nama aslinya: `LPD/`, `Report acuan/`, `Daily/Gedung A/` dan seterusnya, `Belum terbaca/`; lokasinya lewat `path_asli`), `baca/` (hasil baca), `pfc/`, `hasil/`.
+- `kamus.json` (padanan nama), `model_baru.json` (komponen model baru), dan `komponen_tambahan.json` (komponen yang ditambahkan ke model yang sudah ada di report) berlaku untuk semua bulan. Begitu juga `ie.json` (IE per blok, sekaligus ingatan padanan nama IE) dan `dev.json` (Dev dari PFC untuk yang kosong, bentuknya sama).
+- `bulan/YYYY-MM/`: `status.json`, `file/` (unggahan asli dengan nama aslinya: `LPD/`, `Report acuan/`, `Daily/Gedung A/` dan seterusnya, `Belum terbaca/`; lokasinya lewat `path_asli`), `baca/` (hasil baca), `pfc/`, `ie/`, `hasil/`.
 - Perubahan data dilakukan di dalam `Penyimpanan.kunci`, dan JSON ditulis lewat `tulis_json` (atomik). Hanya boleh satu proses server per folder data.
 - Duplikat tidak disimpan (`_buang_duplikat` di `web/file.py`): isi file sama, atau data LPD/daily hasil bacanya sama. File bernama sama dengan data berbeda tetap disimpan. PFC disimpan dengan nama aslinya; hasil bacanya bernama md5 isinya.
 - Excel daily asli dihapus otomatis sesuai `HAPUS_DAILY_HARI`; hasil bacanya tetap disimpan.

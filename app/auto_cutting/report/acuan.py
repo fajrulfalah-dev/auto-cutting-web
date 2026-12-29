@@ -2,7 +2,7 @@
 
 import collections
 
-from .bulanan import Report
+from .bulanan import KOLOM_IE, Report
 
 
 class Acuan:
@@ -29,6 +29,14 @@ class Acuan:
                 for i, (a, b, c) in enumerate(komp)
             ],
         )
+
+    def isi_ie(self, nama, i, tanda):
+        """Ganti IE komponen ke-i ("" = dikosongkan). Harus sejalan dengan Report.isi_ie."""
+        self.blok[nama]["komp"][i]["ie"] = KOLOM_IE.get(tanda)
+
+    def isi_dev(self, nama, i, tanda):
+        """Isi Dev komponen ke-i yang masih kosong. Harus sejalan dengan Report.isi_dev."""
+        self.blok[nama]["komp"][i]["dev"] = tanda
 
     def tambah_komponen(self, nama, komp, pcs, dev):
         """Tambah satu komponen di akhir blok. Harus sejalan dengan Report.tambah_komponen."""

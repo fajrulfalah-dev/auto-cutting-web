@@ -24,6 +24,7 @@ const GAMBAR = {
   awas: '<path d="M12 7v6M12 16.8v.2"/><circle cx="12" cy="12" r="9"/>',
   unggah: '<path d="M12 16V5M7.5 9L12 4.5 16.5 9M4 15v4a1.5 1.5 0 001.5 1.5h13A1.5 1.5 0 0020 19v-4"/>',
   unduh: '<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M4 16v3a1.5 1.5 0 001.5 1.5h13A1.5 1.5 0 0020 19v-3"/>',
+  mesin: '<path d="M4 20h16M6 20V9l5 3V9l5 3V5h2v15"/>',
   buku: '<path d="M5 4.5h11a3 3 0 013 3v12H8a3 3 0 01-3-3zM5 16.5a3 3 0 013-3h11"/>',
   keluar: '<path d="M10 4H5.5A1.5 1.5 0 004 5.5v13A1.5 1.5 0 005.5 20H10M15 8l4 4-4 4M19 12H9"/>',
   kanan: '<path d="M9 5l7 7-7 7"/>',
@@ -35,7 +36,7 @@ const ikon = (n, u = 20) =>
 let D = null; // data bulan yang dibuka (dari server)
 let K = null; // isi kamus
 let daftar = []; // semua bulan beserta rasionya
-let langkah = null; // 0..3, atau "k" untuk kamus
+let langkah = null; // 0..3, "k" untuk kamus, atau "ie" untuk Projection
 let tergambar = null; // langkah yang terakhir digambar, untuk animasi
 let sibuk = false;
 let maju = null; // kemajuan unggah {i, n, t}
@@ -49,6 +50,9 @@ let pratinjau = null; // hasil baca PFC yang belum disimpan
 let ubahan = null; // komponen model tersimpan yang sedang disunting {semula, komp}
 let pfcNama = null; // PFC yang dibandingkan di langkah Nama {kartu, nama, komp}
 let saringNama = ""; // "" | saran | tanpa
+let I = null; // model beserta IE-nya, untuk halaman Projection
+let ieModel = null; // model terpilih di halaman itu
+let ieFile = null; // file IE yang sedang dicocokkan {token, nama, varian, n, hasil}, atau PFC (dev: true)
 
 /* ===================== server ===================== */
 let jamKabar = 0;
@@ -163,6 +167,7 @@ async function buka(b) {
   D = await api("bulan/" + b);
   if (location.hash.slice(1) != b) history.replaceState(null, "", "#" + b);
   langkah = tergambar = pratinjau = ubahan = sel = modelPilih = null;
+  I = ieModel = ieFile = null;
   tolak = [];
   dicentang.clear();
   jenisFile = saringNama = "";
@@ -187,10 +192,11 @@ const HALAMAN = [
   [htmlNama, pasangNama],
   [htmlReport, pasangReport],
 ];
+const HALAMAN_LAIN = { k: [htmlKamus, pasangKamus], ie: [htmlIe, pasangIe] };
 
 function gambar() {
   langkah ??= langkahBerikut();
-  const [html, pasang] = langkah == "k" ? [htmlKamus, pasangKamus] : HALAMAN[langkah];
+  const [html, pasang] = HALAMAN_LAIN[langkah] || HALAMAN[langkah];
   const semua = [...new Set([D.bulan, ...daftar.map((x) => x.bulan)])].sort().reverse();
   const pindah = tergambar !== langkah;
   const gulir = scrollY;
@@ -206,6 +212,7 @@ function gambar() {
           <span class="no">${x.c == "ok" ? ikon("cek", 17) : i + 1}</span><span class="nm">${x.n}</span><small>${x.k}</small></button>`).join("")}
       </nav>
       <div class="bawah">
+        <button data-ie title="Projection" aria-label="Projection" ${langkah == "ie" ? 'aria-current="page"' : ""}>${ikon("mesin")}<span>Projection</span></button>
         <button id="kamus" title="Kamus nama" aria-label="Kamus nama" ${langkah == "k" ? 'aria-current="page"' : ""}>${ikon("buku")}<span>Kamus nama</span></button>
         <button id="keluar" title="Keluar" aria-label="Keluar">${ikon("keluar")}<span>Keluar</span></button>
       </div>
@@ -243,6 +250,7 @@ function pasangKerangka() {
       K = await api("kamus");
       langkah = "k";
     });
+  $$("[data-ie]").forEach((b) => (b.onclick = () => jalan(bukaIe, b)));
   $("#keluar").onclick = async () => {
     try {
       await api("keluar", { method: "POST" });
@@ -920,7 +928,7 @@ function htmlReport() {
   const tombol = siapBuat
     ? `<button class="u" id="buat">${h ? "Buat ulang report" : "Buat report"}</button>`
     : h && !h.usang
-      ? `<div class="baris"><a class="tombol" href="api/bulan/${D.bulan}/unduh/cek">${ikon("unduh", 18)}Cek data</a><a class="tombol u" href="api/bulan/${D.bulan}/unduh/report">${ikon("unduh", 18)}Unduh report</a></div>`
+      ? `<div class="baris"><button id="buat">Buat ulang</button><a class="tombol" href="api/bulan/${D.bulan}/unduh/cek">${ikon("unduh", 18)}Cek data</a><a class="tombol u" href="api/bulan/${D.bulan}/unduh/report">${ikon("unduh", 18)}Unduh report</a></div>`
       : "";
   const sisa = [b && `${b} model baru`, t && `${t} nama`].filter(Boolean).join(" dan ");
   return `${kepala(judul, h ? `Dibuat ${waktu(h.waktu)}` : "Semua data sudah dikumpulkan di sini sebelum report dibuat.", tombol)}
@@ -928,6 +936,8 @@ function htmlReport() {
   ${siapBuat && h ? pesan("Ada data yang berubah setelah report ini dibuat. Buat ulang supaya hasilnya sesuai.") : ""}
   ${siapBuat && !h && !tanpaDaily.length ? pesan("Semua siap. Tekan Buat report untuk menghitung rasionya.", "ok") : ""}
   ${siapBuat && tanpaDaily.length ? pesan(`Belum ada daily dari Gedung ${tanpaDaily.join(", ")}.`) : ""}
+  ${D.dev_kurang ? pesan(`${D.dev_kurang} model punya Projection (Dev) yang kosong, jadi rasio Dev-nya terhitung lebih rendah. Report tetap bisa dibuat. <button class="t" data-ie>Isi Dev</button>`) : ""}
+  ${D.ie_kosong ? pesan(`${D.ie_kosong} model belum punya Projection (IE), jadi rasio IE-nya terhitung 0. Report tetap bisa dibuat. <button class="t" data-ie>Isi IE</button>`) : ""}
   ${h ? htmlHasil(h) : ""}${htmlTren()}${htmlCatatan(h && !h.usang ? h.warn : D.warn)}`;
 }
 
@@ -972,6 +982,7 @@ function pasangReport() {
   const b = $("#buat");
   if (b)
     b.onclick = () => {
+      const asli = b.textContent;
       b.textContent = "Membuat report…";
       jalan(async () => {
         try {
@@ -980,7 +991,7 @@ function pasangReport() {
           tergambar = null; // putar animasi hasil
           kabar("Report selesai dibuat.");
         } finally {
-          b.textContent = "Buat report";
+          b.textContent = asli;
         }
       }, b);
     };
@@ -993,6 +1004,203 @@ function pasangReport() {
           langkah = 3;
         })),
   );
+}
+
+/* ===================== projection (IE) ===================== */
+const MESIN = ["OKC", "Laser", "Manual"];
+const capMesin = (t) => (t ? `<span class="cap ${t}">${t}</span>` : '<span class="redup">kosong</span>');
+
+async function bukaIe() {
+  I = D.siap ? await apiBulan("/ie") : null;
+  ieFile = null;
+  langkah = "ie";
+}
+
+/** Cocokkan file IE yang terbuka dengan satu model. Tanpa model, server memilih dari nama di file. */
+async function cocokIe(model) {
+  ieFile.hasil = await apiBulan("/ie/cocok", { data: { token: ieFile.token, varian: ieFile.n, model } });
+  ieModel = ieFile.hasil.model;
+}
+
+function htmlIe() {
+  const judul = kepala("Projection", "IE diisi dari file IE. Dev yang kosong diisi dari PFC: pilih modelnya, lalu tekan Isi Dev dari PFC.");
+  if (!D.siap) return judul + belumSiap();
+  const status = (x) => (!x.terisi ? "Belum ada" : x.terisi < x.jumlah ? `${x.terisi} dari ${x.jumlah}` : "Lengkap");
+  const tombol = (x) => `<button data-iemodel="${esc(x.model)}" ${cari(x.model)} aria-pressed="${x.model == ieModel}">${esc(x.model)}<small>${status(x)}</small></button>`;
+  const kurangDev = (x) => `<button data-iemodel="${esc(x.model)}" ${cari(x.model)} aria-pressed="${x.model == ieModel}">${esc(x.model)}<small>${x.dev_kosong} kosong</small></button>`;
+  const dev = I.model.filter((x) => x.dev_kosong);
+  const kelompok = [["Belum ada IE", I.model.filter((x) => !x.terisi)], ["Sudah ada IE", I.model.filter((x) => x.terisi)]];
+  return `${judul}
+  <div class="jatuh" id="jatuhie">${ikon("unggah", 34)}<h3>Tarik file IE ke sini</h3><p class="redup">Excel (.xlsx) yang punya kolom MACHINE dan COMPONENT. Satu file untuk satu model.</p>
+    <button class="${ieFile ? "" : "u"}">Pilih file IE</button><input type="file" accept=".xlsx,.xlsm" hidden></div>
+  <div class="dua"><div class="tumpuk" style="gap:10px"><input type="search" id="cariie" placeholder="Cari model" aria-label="Cari model">
+    <div class="panel pilihmodel">${dev.length ? `<h3>Dev belum lengkap (${dev.length})</h3>${dev.map(kurangDev).join("")}` : ""}${kelompok.map(([n, x]) => (x.length ? `<h3>${n} (${x.length})</h3>${x.map(tombol).join("")}` : "")).join("")}<p class="kosong" hidden>Tidak ada yang cocok.</p></div></div>
+    <section class="panel tumpuk">${ieFile ? htmlCocokIe() : htmlIeModel()}</section></div>`;
+}
+
+function htmlIeModel() {
+  const x = I.model.find((m) => m.model == ieModel);
+  if (!x) return '<p class="kosong">Unggah file IE, atau pilih model untuk melihat IE-nya.</p>';
+  return `<div class="baris jarak"><div><h2>${esc(x.model)}</h2><p class="redup putus">${x.sumber ? `IE dari ${esc(x.sumber)}` : x.terisi ? "IE dari report acuan" : "Belum ada IE"}</p></div>
+    ${x.sumber ? '<button class="t" id="hapusie">Hapus IE dari file</button>' : ""}</div>
+    ${x.sumber_dev ? `<div class="baris jarak"><p class="redup putus">Dev yang tadinya kosong diisi dari ${esc(x.sumber_dev)}</p><button class="t" id="hapusdev">Hapus Dev dari PFC</button></div>` : ""}
+    ${x.dev_kosong ? `${pesan(`${x.dev_kosong} dari ${x.jumlah} komponen belum punya Dev.`)}<div><button class="u" id="isidev">${ikon("unggah", 18)}Isi Dev dari PFC</button><input type="file" id="filedev" accept=".pdf" hidden></div>` : ""}
+    <div class="gulir"><table class="daftar"><thead><tr><th>Komponen</th><th>Dev</th><th>IE</th></tr></thead><tbody>${x.komp
+      .map((c) => `<tr><td class="putus">${esc(c.nama)}</td><td>${capMesin(c.dev)}</td><td>${capMesin(c.ie)}</td></tr>`)
+      .join("")}</tbody></table></div>`;
+}
+
+function htmlCocokIe() {
+  const { hasil: h, varian, n, dev } = ieFile;
+  const [jenis, sumber] = dev ? ["Dev", "PFC"] : ["IE", "file IE"];
+  const pilihVarian = varian.length > 1
+    ? `<label>Bagian yang dipakai<br><select id="varianie">${varian.map((v, i) => `<option value="${i}" ${i == n ? "selected" : ""}>${esc([v.sheet, v.artikel].filter(Boolean).join(" | "))}</option>`).join("")}</select></label>`
+    : "";
+  const batal = '<button id="batalie">Batal</button>';
+  if (!h.model)
+    return `<h2 class="putus">${esc(ieFile.nama)}</h2>${pilihVarian}
+      ${pesan(`${h.model_file ? `Model di file ini <b>${esc(h.model_file)}</b>, tidak ada di LPD bulan ini.` : "Nama model tidak tertulis di file ini."} Pilih modelnya di daftar.`)}<div>${batal}</div>`;
+  const opsi = (x) => `<option value="">Pilih…</option><optgroup label="Komponen di ${sumber}">${h.baris
+    .map((b, i) => `<option value="${i}" ${x.ie[0] === i ? "selected" : ""}>${esc(b.nama)} (${b.tanda})</option>`)
+    .join("")}</optgroup><optgroup label="Isi langsung">${MESIN.map((t) => `<option value="=${t}">${t}</option>`).join("")}${dev ? "" : '<option value="=">Kosongkan</option>'}</optgroup>`;
+  const baris = (x, i) => `<tr data-baris="${i}"><td><input type="checkbox" ${["sama", "ingat"].includes(x.status) ? "checked" : ""} aria-label="Pakai untuk ${esc(x.nama)}"></td>
+    <td class="putus">${esc(x.nama)}</td><td><select aria-label="Komponen ${jenis} untuk ${esc(x.nama)}">${opsi(x)}</select></td>
+    <td data-tanda></td>${dev ? "" : `<td>${capMesin(x.kini)}</td>`}</tr>`;
+  const bagian = (judul, isi, cek) => {
+    const b = h.komp.map((x, i) => [x, i]).filter(([x]) => ["sama", "ingat"].includes(x.status) != cek);
+    return b.length
+      ? `<div><h3>${judul} (${b.length})</h3><p class="redup">${isi}</p></div>
+        <div class="gulir"><table class="daftar cocokie"><thead><tr><th></th><th>Komponen model</th><th>Nama di ${sumber}</th><th>${jenis} baru</th>${dev ? "" : "<th>IE sekarang</th>"}</tr></thead><tbody>${b.map(([x, i]) => baris(x, i)).join("")}</tbody></table></div>`
+      : "";
+  };
+  return `<div><h2>${esc(h.model)}</h2><p class="redup putus">${esc(ieFile.nama)}</p></div>${pilihVarian}
+    ${h.beda_model ? pesan(`Model di file ini ${h.model_file ? `<b>${esc(h.model_file)}</b>` : "tidak tertulis"}. Pastikan filenya memang untuk ${esc(h.model)}.`) : ""}
+    ${dev ? `<p>Hanya komponen yang Dev-nya kosong yang ditampilkan. Pastikan PFC ini memang untuk ${esc(h.model)}.</p>${pesanTerlewat(ieFile)}` : ""}
+    ${bagian("Perlu dicek", "Namanya berbeda atau tidak ditemukan. Centang kalau sudah benar, atau pilih yang lain. Yang tidak dicentang tidak diubah.", true)}
+    ${bagian("Sudah cocok", "Namanya sama, atau pernah Anda jawab. Masih bisa diganti.", false)}
+    <p class="redup" id="sisaie"></p>
+    ${h.lewati.length ? `<details><summary>${ikon("kanan", 16)}${h.lewati.length} proses persiapan tidak dihitung</summary><ul>${h.lewati.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></details>` : ""}
+    ${h.ikut.length ? `<div class="baris"><b>Pakai juga untuk</b>${h.ikut.map((x) => `<label class="baris" style="gap:7px"><input type="checkbox" data-ikut="${esc(x.model)}" ${x.pilih ? "checked" : ""}>${esc(x.model)}</label>`).join("")}</div>` : ""}
+    <div class="baris"><button class="u" id="simpanie"></button>${batal}</div>`;
+}
+
+function pasangIe() {
+  if (!D.siap) return;
+  pasangJatuh($("#jatuhie"), (files) => {
+    if (!files.length) return;
+    if (files.length > 1) return kabar("Unggah satu file IE dulu, simpan, lalu file berikutnya.", true);
+    jalan(async () => {
+      const isi = new FormData();
+      isi.append("file", files[0]);
+      const sebelum = ieFile;
+      try {
+        ieFile = { ...(await apiBulan("/ie/baca", { method: "POST", body: isi })), n: 0 };
+        await cocokIe();
+      } catch (e) {
+        ieFile = sebelum;
+        throw e;
+      }
+    }, $("#jatuhie button"));
+  });
+  pasangCari($("#cariie"), $$("[data-iemodel]"), $(".pilihmodel .kosong"));
+  $$("[data-iemodel]").forEach(
+    (b) =>
+      (b.onclick = () =>
+        jalan(async () => {
+          if (ieFile?.dev) ieFile = null; // PFC hanya untuk model yang tadi dipilih
+          if (ieFile) await cocokIe(b.dataset.iemodel);
+          else ieModel = b.dataset.iemodel;
+        })),
+  );
+  if ($("#hapusie"))
+    perluYakin($("#hapusie"), async () => {
+      I = await apiBulan("/ie/hapus", { data: { model: ieModel } });
+      D = await apiBulan();
+      kabar("IE dari file dihapus.");
+    });
+  if ($("#hapusdev"))
+    perluYakin($("#hapusdev"), async () => {
+      I = await apiBulan("/dev/hapus", { data: { model: ieModel } });
+      D = await apiBulan();
+      kabar("Dev dari PFC dihapus.");
+    });
+  if ($("#isidev")) {
+    $("#isidev").onclick = () => $("#filedev").click();
+    $("#filedev").onchange = (e) => {
+      const [f] = e.target.files;
+      e.target.value = "";
+      if (!f) return;
+      const isi = new FormData();
+      isi.append("file", f);
+      jalan(async () => {
+        const { token, nama, terlewat } = await apiBulan("/pfc", { method: "POST", body: isi });
+        const hasil = await apiBulan("/dev/cocok", { data: { token, model: ieModel } });
+        ieFile = { dev: true, token, nama, terlewat, varian: [], n: 0, hasil };
+      }, $("#isidev"));
+    };
+  }
+  if (ieFile) pasangCocokIe();
+}
+
+function pasangCocokIe() {
+  const { hasil: h } = ieFile;
+  $("#batalie").onclick = () => {
+    ieFile = null;
+    gambar();
+  };
+  if ($("#varianie"))
+    $("#varianie").onchange = (e) => {
+      const lama = ieFile.n;
+      jalan(async () => {
+        ieFile.n = +e.target.value;
+        try {
+          await cocokIe(h.model || undefined);
+        } catch (x) {
+          ieFile.n = lama;
+          e.target.value = lama;
+          throw x;
+        }
+      });
+    };
+  if (!h.model) return;
+  const semua = $$("[data-baris]").map((tr) => ({ tr, nama: h.komp[+tr.dataset.baris].nama, pakai: $("input", tr), pilih: $("select", tr) }));
+  const segar = () => {
+    const dipakai = new Set();
+    for (const { tr, pakai, pilih } of semua) {
+      const v = pilih.value;
+      pakai.disabled = !v;
+      if (!v) pakai.checked = false;
+      $("[data-tanda]", tr).innerHTML = v ? capMesin(v[0] == "=" ? v.slice(1) : h.baris[+v].tanda) : "";
+      if (pakai.checked && v[0] != "=") dipakai.add(+v);
+    }
+    // satu nama di IE bisa memuat beberapa komponen, jadi yang cocok ganda juga dianggap terpakai
+    h.komp.forEach((x) => x.status != "mirip" && x.ie.forEach((i) => dipakai.add(i)));
+    const sisa = h.baris.filter((_, i) => !dipakai.has(i)).map((b) => b.nama);
+    $("#sisaie").textContent = sisa.length && !ieFile.dev ? `Belum terpakai dari file IE: ${sisa.join(", ")}.` : "";
+    const n = semua.filter((x) => x.pakai.checked).length;
+    $("#simpanie").textContent = `Simpan ${n} komponen`;
+    $("#simpanie").disabled = !n;
+  };
+  for (const x of semua) {
+    x.pakai.onchange = segar;
+    x.pilih.onchange = () => {
+      x.pakai.checked = !!x.pilih.value;
+      segar();
+    };
+  }
+  segar();
+  $("#simpanie").onclick = () =>
+    jalan(async () => {
+      const pilihan = semua
+        .filter((x) => x.pakai.checked)
+        .map(({ nama, pilih: { value: v } }) => (v[0] == "=" ? { nama, tanda: v.slice(1) } : { nama, ie: +v }));
+      const ikut = $$("[data-ikut]:checked").map((c) => c.dataset.ikut);
+      I = await apiBulan(ieFile.dev ? "/dev/simpan" : "/ie/simpan", { data: { token: ieFile.token, varian: ieFile.n, model: h.model, ikut, pilihan } });
+      D = await apiBulan();
+      const jenis = ieFile.dev ? "Dev" : "IE";
+      ieFile = null;
+      kabar(`${jenis} ${[h.model, ...ikut].join(", ")} disimpan.`);
+    }, $("#simpanie"));
 }
 
 /* ===================== kamus ===================== */

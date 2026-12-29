@@ -35,6 +35,10 @@ def sidik(simpanan: Penyimpanan, B: Bulan, path: str | None) -> str:
     ]
     if simpanan.tambahan():  # tanpa tambahan, sidik hasil yang sudah ada tidak berubah
         d.append(simpanan.tambahan())
+    if simpanan.ie():
+        d.append(simpanan.ie())
+    if simpanan.dev():
+        d.append(dict(dev=simpanan.dev()))
     return hashlib.md5(json.dumps(d, sort_keys=True).encode()).hexdigest()
 
 
@@ -57,6 +61,8 @@ def analisa(simpanan: Penyimpanan, B: Bulan, penuh: bool = False) -> dict:
         B.s["lewati"],
         B.s["tunda"],
         simpanan.tambahan(),
+        simpanan.ie(),
+        simpanan.dev(),
     )
     if len(file_lpd) > 1:
         S["warn"].append(
@@ -110,8 +116,29 @@ def _rincian_siap(simpanan: Penyimpanan, S: dict) -> dict:
         baris=[x for x in R.baris if x not in terpakai and (sama_model(x, R.blok) or R.ref.get(x))],
         tanya=S["tanya"],
         tunda=S["tunda"],
+        dev_kurang=sum(x["dev_kosong"] > 0 for x in daftar_ie(S)),
+        ie_kosong=sum(not x["terisi"] for x in daftar_ie(S)),
         warn=S["warn"],
     )
+
+
+def daftar_ie(S: dict) -> list[dict]:
+    """Kelengkapan IE dan Dev tiap blok yang dipakai model LPD bulan ini."""
+    hasil = {}
+    for m, b in S["m2blok"].items():
+        komp = S["rep"].blok[b]["komp"]
+        x = hasil.setdefault(
+            b,
+            dict(
+                model=b,
+                qty=0,
+                jumlah=len(komp),
+                terisi=sum(bool(c.get("ie")) for c in komp),
+                dev_kosong=sum(not c["dev"] for c in komp),
+            ),
+        )
+        x["qty"] += S["lpd"][m]
+    return sorted(hasil.values(), key=lambda x: -x["qty"])
 
 
 def buat_report(simpanan: Penyimpanan, B: Bulan) -> None:

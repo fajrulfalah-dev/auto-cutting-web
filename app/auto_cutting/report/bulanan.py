@@ -8,7 +8,7 @@ import zipfile
 
 from lxml import etree
 
-from ..nama import kosong, sheet_data_cutting, teks
+from ..nama import kosong, kunci_abjad, posisi_abjad, sama_model, sheet_data_cutting, teks
 from .lembar_xml import RID, Lembar, Q, geser_rumus, kol, nkol
 
 NAMA_BULAN = [
@@ -41,7 +41,13 @@ BULAN_EN = [
     "December",
 ]
 
+KOLOM_DEV = {"OKC": "E", "Laser": "F", "Manual": "G"}
+KOLOM_IE = {"OKC": "H", "Laser": "I", "Manual": "J"}
+
 MERAH, HIJAU = "FFFF0000", "FF92D050"  # Data Cutting: tidak jalan, model baru bulan ini
+HIJAU_BLOK = ("FF00B050", HIJAU)  # sheet bulan: nama model baru, ada yang hijau tua dan hijau muda
+
+KOLOM_MODEL = {*"ABCDEFGHLNP"}  # Data Cutting: kolom yang isinya milik satu model
 
 SINGKAT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
@@ -178,13 +184,13 @@ class Report:
 
     # ---------- menulis ----------
     def tambah_blok(self, nama, komp, ie=None):
-        """komp: [(nama, pcs, dev)]. Ditaruh paling bawah sheet bulan supaya baris lama tidak bergeser."""
+        """komp: [(nama, pcs, dev)]. Disisipkan sesuai abjad, dan baris di bawahnya turun."""
         L = self.bl
         acuan = next(
             (
                 b
                 for b in self.blok.values()
-                if self.warna_sel(L, f'B{b["total"]}') == "FF00B050" and b["awal"] < b["total"]
+                if self.warna_sel(L, f'B{b["total"]}') in HIJAU_BLOK and b["awal"] < b["total"]
             ),
             next(reversed(self.blok.values())),
         )
@@ -195,7 +201,13 @@ class Report:
         so = next(
             (L.gaya(f'{k}{acuan["awal"]}') for k in "EFGHIJKLM" if not L.nilai(f'{k}{acuan["awal"]}')), None
         )
-        mulai = self.ujung + 1
+        urut = sorted(self.blok.values(), key=lambda b: b["total"])
+        i = posisi_abjad(nama, [b["nama"] for b in urut])
+        mulai = urut[i - 1]["total"] + 1 if i else urut[0]["awal"]
+        ujung = self.ujung
+        self._sisipkan_baris(mulai, len(komp) + 1, True)
+        if not i or mulai > ujung:
+            self._luaskan_jumlah(mulai, urut[0]["total"], ujung)
         akhir = mulai + len(komp) - 1
         tot = akhir + 1
 
@@ -227,13 +239,16 @@ class Report:
                 L.set(ie[i] + str(n), "X", s=sx)
             daftar.append(dict(baris=n, nama=nm, pcs=pcs, dev=dev, lama=""))
         tiru(kt, tot)
+        if self.warna_sel(L, f"B{tot}") not in HIJAU_BLOK:  # acuan tidak punya blok hijau untuk ditiru
+            for k in "BC":
+                L.sel(f"{k}{tot}", True).set("s", self.gaya_berwarna(L.gaya(f"{k}{tot}"), HIJAU_BLOK[0]))
         L.set(f"B{tot}", nama, s=L.gaya(f"B{tot}"))
         L.set(f"O{tot}", nama, f"B{tot}", L.gaya(f"O{tot}"))
         mc = L.x.find(Q + "mergeCells")
         etree.SubElement(mc, Q + "mergeCell", ref=f"B{tot}:C{tot}")
         mc.set("count", str(len(mc)))
         self.blok[nama] = dict(nama=nama, total=tot, awal=mulai, komp=daftar, baru=True)
-        self.ujung = tot
+        self._t = ()
         self._rumus_total(nama)
         cf = L.x.find(Q + "conditionalFormatting")  # warna kotak x sama seperti blok lain
         dxf = cf.find(Q + "cfRule").get("dxfId") if cf is not None else None
@@ -251,6 +266,29 @@ class Report:
             )
             etree.SubElement(r, Q + "formula").text = f'NOT(ISERROR(SEARCH("x",E{mulai})))'
             cf.addprevious(e)
+
+    def isi_ie(self, nama, i, tanda):
+        """Ganti IE komponen ke-i ("" = dikosongkan). Harus sejalan dengan Acuan.isi_ie."""
+        self._isi_tanda(nama, i, KOLOM_IE, tanda)
+
+    def isi_dev(self, nama, i, tanda):
+        """Isi Dev komponen ke-i yang masih kosong. Harus sejalan dengan Acuan.isi_dev."""
+        self._isi_tanda(nama, i, KOLOM_DEV, tanda)
+        self.blok[nama]["komp"][i]["dev"] = tanda
+
+    def _isi_tanda(self, nama, i, kolom, tanda):
+        """Tulis satu x di kolom mesin yang sesuai dan kosongkan dua kolom lainnya."""
+        L, b = self.bl, self.blok[nama]
+        n = b["komp"][i]["baris"]
+        kotak = [f"{k}{n}" for k in [*kolom.values(), *"EFGHIJKLM"]]
+        kotak += [f'{k}{c["baris"]}' for c in b["komp"] for k in "EFGHIJKLM"]
+        sx = next((L.gaya(x) for x in kotak if L.nilai(x)), None)
+        so = next((L.gaya(x) for x in kotak if not L.nilai(x)), None)
+        for k in kolom.values():
+            if k == kolom.get(tanda):
+                L.set(f"{k}{n}", "x", s=sx)
+            elif L.nilai(f"{k}{n}"):
+                L.set(f"{k}{n}", s=so)
 
     def tambah_komponen(self, nama, komp, pcs, dev):
         """Tambah satu komponen di akhir blok yang sudah ada. Harus sejalan dengan Acuan.tambah_komponen.
@@ -281,28 +319,45 @@ class Report:
         b["per_pcs"] = b.get("per_pcs") or pcs != 2
         self._rumus_total(nama)
 
-    def _sisipkan_baris(self, n):
+    def _sisipkan_baris(self, n, jumlah=1, blok_baru=False):
         """Sisipkan baris kosong di sheet bulan dan sesuaikan semua yang merujuk ke baris di bawahnya."""
         L = self.bl
-        L.sisipkan(n)
+        L.sisipkan(n, jumlah, blok_baru)
         for x in (self.dc, self.sm, self.am):
             if x is not None:
                 for f in x.x.iter(Q + "f"):
                     if f.text:
-                        f.text = geser_rumus(f.text, n, self.nama_bulan, False)
+                        f.text = geser_rumus(f.text, n, self.nama_bulan, False, jumlah)
         for d in self.wb.iter(Q + "definedName"):
             if d.text:
-                d.text = geser_rumus(d.text, n, self.nama_bulan, False)
-        self._geser_lampiran(n)
+                d.text = geser_rumus(d.text, n, self.nama_bulan, False, jumlah)
+        self._geser_lampiran(n, jumlah)
         for b in self.blok.values():
-            b["awal"] += b["awal"] >= n
-            b["total"] += b["total"] >= n
+            b["awal"] += jumlah * (b["awal"] >= n)
+            b["total"] += jumlah * (b["total"] >= n)
             for c in b["komp"]:
-                c["baris"] += c["baris"] >= n
-        self.ujung += 1
+                c["baris"] += jumlah * (c["baris"] >= n)
+        self.ujung += jumlah
         self._t = ()
 
-    def _geser_lampiran(self, n):
+    def _luaskan_jumlah(self, mulai, atas, ujung):
+        """Jumlah di bawah blok terakhir harus mencakup blok yang disisipkan paling atas atau paling bawah.
+
+        atas: baris total blok yang tadinya pertama. ujung: baris total yang tadinya terakhir.
+        """
+        for n in (n for n in self.bl.r if n > self.ujung):
+            for f in self.bl.r[n].iter(Q + "f"):
+                m = re.search(r"([A-Z]+\$?)(\d+)(:\$?[A-Z]+\$?)(\d+)", f.text or "")
+                if not m:
+                    continue
+                a, z = int(m[2]), int(m[4])
+                if mulai < a <= atas:
+                    a = mulai
+                if z == ujung < mulai:
+                    z = self.ujung
+                f.text = f"{f.text[: m.start()]}{m[1]}{a}{m[3]}{z}{f.text[m.end() :]}"
+
+    def _geser_lampiran(self, n, jumlah):
         """Geser gambar dan komentar di sheet bulan. Nomor baris gambar dimulai dari 0."""
         folder, nama = posixpath.split(self.bl.path)
         rel = self.isi.get(f"{folder}/_rels/{nama}.rels")
@@ -310,7 +365,7 @@ class Report:
             return
 
         def naik(batas):
-            return lambda m: m[1] + str(int(m[2]) + (int(m[2]) >= batas)).encode()
+            return lambda m: m[1] + str(int(m[2]) + jumlah * (int(m[2]) >= batas)).encode()
 
         for r in etree.fromstring(rel):
             tujuan = r.get("Target")
@@ -444,7 +499,69 @@ class Report:
             for k, p in (("L", "F"), ("N", "G"), ("P", "D")):
                 D.set(f"{k}{n}", 0, f"+{p}{n}*H{n}", D.gaya(f"{k}{n}"))
         self.gt = gt + n0
+        self._urutkan_baru(gt, baru)
+        if self.ganti_acuan:
+            self._hapus_hijau_blok(baru)
         return baru
+
+    def _urutkan_baru(self, gt, baru):
+        """Pindahkan model baru dari baris gt dan seterusnya ke tempatnya menurut abjad.
+
+        Yang dipindah hanya isi baris per model. Rumus ringkasan di kolom J tetap di tempatnya, dan daftar
+        di Summary tetap benar karena merujuk baris secara berurutan.
+        """
+        D, aw = self.dc, self.aw
+        urut = list(range(aw, gt))
+        nama = {n: teks(D.nilai(f"B{n}")) or None for n in range(aw, self.gt)}
+        for i in sorted(range(len(baru)), key=lambda i: kunci_abjad(baru[i])):
+            urut.insert(posisi_abjad(baru[i], [nama[n] for n in urut]), gt + i)
+        pindah = {lama: n for n, lama in enumerate(urut, aw) if lama != n}
+        isi = []
+        for lama, n in pindah.items():
+            e = D.baris(lama)
+            isi.append((n, e.attrib.pop("hidden", None), [c for c in e if kol(c.get("r")) in KOLOM_MODEL]))
+            for c in isi[-1][2]:
+                e.remove(c)
+                f = c.find(Q + "f")
+                if f is not None and f.text and "!" not in f.text:
+                    f.text = re.sub(rf"\b([A-Z]+){lama}\b", rf"\g<1>{n}", f.text)
+        for n, tersembunyi, sel in isi:
+            if tersembunyi:
+                D.baris(n).set("hidden", tersembunyi)
+            for c in sel:
+                c.set("r", kol(c.get("r")) + str(n))
+                tempat = D.sel(c.get("r"), True)
+                tempat.getparent().replace(tempat, c)
+        self.baris = collections.OrderedDict((b, pindah.get(n, n)) for b, n in self.baris.items())
+        self.dobel = [(b, pindah.get(n, n)) for b, n in self.dobel]
+        if baru and any(isinstance(D.nilai(f"A{n}"), float) for n in range(aw, self.gt)):  # nomor urut
+            ada = (n for n in range(aw, self.gt) if not kosong(D.nilai(f"B{n}")))
+            for no, n in enumerate(ada, 1):
+                D.set(f"A{n}", no, s=D.gaya(f"A{n}"))
+
+    def _hapus_hijau_blok(self, baru):
+        """Hapus hijau model bulan lalu di sheet bulan. Yang tetap hijau: blok baru dan blok model di `baru`.
+
+        Gayanya ditiru dari blok biasa, bukan sekadar membuang isian, karena teksnya bisa berwarna putih.
+        """
+        L = self.bl
+        warna = {nama: self.warna_sel(L, f'B{b["total"]}') for nama, b in self.blok.items()}
+        biasa = collections.Counter(
+            (L.gaya(f'B{b["total"]}'), L.gaya(f'C{b["total"]}'))
+            for nama, b in self.blok.items()
+            if warna[nama] not in (MERAH, *HIJAU_BLOK)
+        )
+        if not biasa:
+            return
+        gaya = biasa.most_common(1)[0][0]
+        for nama, b in self.blok.items():
+            if (
+                warna[nama] in HIJAU_BLOK
+                and not b.get("baru")
+                and not any(sama_model(m, [nama]) for m in baru)
+            ):
+                for k, s in zip("BC", gaya):
+                    L.sel(f'{k}{b["total"]}', True).set("s", s or "0")
 
     def _geser(self, gt, n):
         """Sisipkan n baris sebelum GRAND TOTAL di Data Cutting dan sesuaikan semua rujukannya."""

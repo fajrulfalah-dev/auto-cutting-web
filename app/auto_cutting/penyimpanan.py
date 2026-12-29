@@ -6,6 +6,7 @@ import os
 import posixpath
 import re
 import threading
+import time
 import uuid
 from collections.abc import Callable, Collection
 
@@ -35,7 +36,14 @@ def tulis_json(path: str, data) -> None:
     sementara = f"{path}.{uuid.uuid4().hex[:6]}.tmp"
     with open(sementara, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
-    os.replace(sementara, path)
+    for sisa in range(9, -1, -1):
+        try:
+            return os.replace(sementara, path)
+        except PermissionError:  # di Windows, antivirus atau DRM bisa mengunci file sebentar
+            if not sisa:
+                os.remove(sementara)
+                raise
+            time.sleep(0.1)
 
 
 def nama_bebas(folder: str, nama: str, ext: str, dipakai: Collection[str] = ()) -> str:
@@ -136,6 +144,12 @@ class Bulan:
         pdf = baca_json(self.p("pfc", token + ".json"), {}).get("pdf")
         return self.p("pfc", pdf or nama_bebas(self.p("pfc"), nama, ".pdf"))
 
+    def path_ie(self, token: str, nama: str) -> str:
+        """Path Excel IE, dengan aturan yang sama seperti path_pfc."""
+        os.makedirs(self.p("ie"), exist_ok=True)
+        lama = baca_json(self.p("ie", token + ".json"), {}).get("file")
+        return self.p("ie", lama or nama_bebas(self.p("ie"), nama, os.path.splitext(nama)[1].lower()))
+
     def rapikan_semua(self) -> None:
         """Rapikan semua file bulan ini, termasuk yang disimpan versi lama dengan nama acak."""
         for x in self.s["file"]:
@@ -180,6 +194,8 @@ class Penyimpanan:
         self._f_kamus = os.path.join(data_dir, "kamus.json")
         self._f_pustaka = os.path.join(data_dir, "model_baru.json")
         self._f_tambahan = os.path.join(data_dir, "komponen_tambahan.json")
+        self._f_ie = os.path.join(data_dir, "ie.json")
+        self._f_dev = os.path.join(data_dir, "dev.json")
         os.makedirs(os.path.join(data_dir, "bulan"), exist_ok=True)
 
     def rahasia(self, nama: str, buat: Callable[[], str]) -> str:
@@ -266,6 +282,20 @@ class Penyimpanan:
 
     def simpan_pustaka(self, isi: dict[str, dict]) -> None:
         tulis_json(self._f_pustaka, isi)
+
+    def ie(self) -> dict[str, dict]:
+        """Projection (IE) dari file IE: {blok: {sumber, komp: {nama: [tanda, nama di file IE]}}}."""
+        return baca_json(self._f_ie, {})
+
+    def simpan_ie(self, isi: dict[str, dict]) -> None:
+        tulis_json(self._f_ie, isi)
+
+    def dev(self) -> dict[str, dict]:
+        """Projection (Dev) dari PFC untuk komponen yang Dev-nya kosong. Bentuknya sama dengan ie()."""
+        return baca_json(self._f_dev, {})
+
+    def simpan_dev(self, isi: dict[str, dict]) -> None:
+        tulis_json(self._f_dev, isi)
 
     def tambahan(self) -> dict[str, list[list]]:
         """Komponen yang ditambahkan pengguna ke model yang sudah ada di report: {blok: [[nama, pcs, dev]]}."""

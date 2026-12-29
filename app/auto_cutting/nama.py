@@ -107,6 +107,33 @@ def sama_model(nama: str, daftar: Iterable[str]) -> str | None:
     )
 
 
+def kunci_abjad(nama: str) -> list[tuple]:
+    """Kunci urutan abjad nama model. Spasi dan tanda baca diabaikan (GRANDCOURT = GRAND COURT).
+
+    Angka diurutkan sebagai angka, jadi 6.0 sama dengan 6, dan angka mendahului huruf.
+    """
+    bagian = re.findall(
+        r"(\d+(?:\.\d+)?)|([^\W\d_]+)", re.sub(r"(?<!\d)[\s.]+(?!\d)", "", teks(nama).upper())
+    )
+    return [(0, float(n), "") if n else (1, 0.0, h) for n, h in bagian]
+
+
+def posisi_abjad(nama: str, daftar: list[str | None]) -> int:
+    """Tempat menyisipkan nama di daftar yang kira-kira urut abjad. None di daftar tidak dihitung.
+
+    Report asli tidak selalu urut, jadi dipilih tempat yang paling sedikit menyalahi abjad.
+    """
+    k = kunci_abjad(nama)
+    lebih = [None if x is None else kunci_abjad(x) > k for x in daftar]
+    salah = sum(x is False for x in lebih)  # di paling atas: semua yang lebih kecil ada di bawahnya
+    terbaik, posisi = salah, 0
+    for i, x in enumerate(lebih, 1):
+        salah += (x is True) - (x is False)
+        if salah < terbaik:
+            terbaik, posisi = salah, i
+    return posisi
+
+
 def saran(nama: str, daftar: list[str], urai: Callable[[str], tuple]) -> str:
     """Usulkan padanan yang namanya paling mirip, dipisah '; '. Kosong kalau tidak ada yang cukup mirip."""
     k = urai(nama)[0]

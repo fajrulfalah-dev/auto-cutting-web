@@ -6,6 +6,7 @@ from openpyxl import Workbook
 from ..nama import padat, sheet_data_cutting, teks
 from ..report.acuan import ringkas_report
 from .daily import KOLOM_DATA, SHEET_C, baca_daily
+from .ie import cari_ie
 from .lpd import baca_lpd
 from .padanan import baca_padanan
 
@@ -64,6 +65,8 @@ def baca_file(path: str) -> dict:
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
         jn = kenali(wb)
+        if jn is None and cari_ie(wb):
+            raise ValueError("Ini file IE. Unggah di halaman Projection, bukan di sini.")
         if jn is None:
             raise ValueError(_sebab_tidak_dikenali(wb))
         if jn == "LPD":

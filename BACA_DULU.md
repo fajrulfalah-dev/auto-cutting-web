@@ -34,6 +34,17 @@ Task Scheduler > Create Task > Trigger "At startup" > Action jalankan `mulai-win
 
    Kalau di langkah Nama komponennya memang belum terdaftar di model, tekan Tambah komponen baru, lalu isi nama, pcs, dan Projection (Dev). Ini berlaku juga untuk model yang sudah ada di report. IE-nya kosong. Kalau salah, hapus di Kamus nama (model yang sudah ada di report) atau lewat Ubah komponen (model baru).
 
+### Mengisi Projection (IE)
+1. Buka Projection di kiri bawah, lalu unggah file IE satu model. Modelnya dipilih otomatis dari nama di file. Kalau tidak ketemu, pilih sendiri di daftar.
+2. Kalau file punya beberapa bagian, misalnya reguler dan leather, pilih yang dipakai.
+3. Periksa Perlu dicek: nama yang berbeda antara IE dan daftar komponen model. Centang kalau usulannya benar, atau pilih yang lain. Yang tidak dicentang tidak diubah.
+4. Tekan Simpan, lalu buat ulang report-nya.
+
+IE yang disimpan berlaku untuk semua bulan, dan nama yang sudah dijawab tidak ditanyakan lagi. Kalau salah, tekan Hapus IE dari file di model itu supaya kembali ke IE di report acuan.
+
+### Mengisi Projection (Dev) yang kosong
+Kalau ada model yang Dev-nya kosong di report acuan, buka Projection, pilih modelnya di Dev belum lengkap, lalu tekan Isi Dev dari PFC dan pilih PDF-nya. Cek namanya seperti pada IE, lalu simpan dan buat ulang report. Hanya Dev yang kosong yang diisi. Dev yang sudah ada tidak berubah, jadi kalau salah, ubah di Excel report acuan.
+
 Kalau sudah punya `padanan_nama.xlsx` dari versi Colab, unggah sekali di langkah File. Isinya masuk ke kamus.
 
 ## Cadangan dan keamanan

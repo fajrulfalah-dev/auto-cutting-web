@@ -203,6 +203,10 @@ td.aksi { text-align: right; white-space: nowrap; }
 .pilihan label:has(:checked) { background: var(--utamab); border-color: var(--utama); font-weight: 600; }
 .pilihan label:has(:focus-visible) { outline: 3px solid #62acd0; outline-offset: 1px; }
 
+/* ---------- projection (IE) ---------- */
+.cocokie td { padding: 6px 8px; }
+.cocokie select { width: 100%; min-width: 200px; }
+
 /* ---------- 4. report ---------- */
 .rasio { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 28px; align-items: end; }
 .rasio strong { display: block; font-size: 30px; line-height: 1.2; font-weight: 650; }

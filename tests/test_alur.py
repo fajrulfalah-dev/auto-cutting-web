@@ -13,10 +13,12 @@ from lxml import etree
 
 import contoh
 from auto_cutting.konfigurasi import Konfigurasi
-from auto_cutting.pembaca import baca_file, baca_pfc
+from auto_cutting.nama import kunci_abjad, posisi_abjad
+from auto_cutting.pembaca import baca_file, baca_ie, baca_pfc
 from auto_cutting.pembaca.pfc import _singkatan
 from auto_cutting.pembersihan import bersihkan_daily
-from auto_cutting.penyimpanan import nama_bebas
+from auto_cutting.penyimpanan import baca_json, nama_bebas, tulis_json
+from auto_cutting.proses import bandingkan_ie
 from auto_cutting.report import Report
 from auto_cutting.report.lembar_xml import geser_rumus
 from auto_cutting.web import buat_aplikasi
@@ -274,7 +276,7 @@ def test_pfc_kotak_tanpa_tabel_daftar(tmp_path, opsi):
         (["1", "2", None, None, None, None], 0),
         (["1", "2", "1", "1", "1", "5"], 0),
         (["1", None, "3", "4", "5", "6"], 0),
-        (["1", "2", "3 Vamp", "4", "5", "6"], 0),
+        (["1", "2", "3 Quarter", "4", "5", "6"], 0),
         (["1", "2", "3", "4", "5", "6"], 6),
     ],
 )
@@ -937,6 +939,112 @@ def test_hijau_hanya_model_baru_bulan_ini(berkas, tmp_path):
     assert _hijau(_report_bulan(jan, "2027-02", {**lama, "BARU D": 1}, tmp_path / "feb.xlsx")) == {"BARU D"}
 
 
+def test_hijau_sheet_bulan_hanya_model_baru(berkas, tmp_path):
+    """Nama model bulan lalu di sheet bulan memakai gaya blok biasa, dan model baru tetap hijau."""
+    wb = openpyxl.load_workbook(berkas["report"])
+    ws = wb["Oktober"]
+    (biasa,) = [c for c in ws["B"] if c.value == "GAZELLE U"]
+    for k in "BC":
+        ws[f"{k}{biasa.row}"].fill = contoh.PatternFill("solid", fgColor="FF333333")
+        ws[f"{k}{biasa.row}"].font = contoh.Font(color="FFFFFFFF")
+    (muda,) = [c for c in ws["B"] if c.value == "RUNFALCON 6 M WIDE"]
+    muda.fill = contoh.HIJAU_MUDA
+    wb.save(tmp_path / "okt.xlsx")
+    contoh._lengkapi_shared_strings(tmp_path / "okt.xlsx")
+
+    def buat(acuan, bulan, tambah, tujuan):
+        """{nama model: warna isian} di sheet bulan report hasil."""
+        R = Report(tmp_path / acuan)
+        for m in tambah:
+            R.tambah_blok(m, [("Vamp", 2, "OKC")])
+        R.ganti_bulan(bulan)
+        qty = {m: 5 for m in ("RUNFALCON 6 M", *tambah)}
+        R.isi_lpd({m: m for m in qty if m in R.baris}, qty, {m: m for m in qty})
+        R.hitung()
+        R.simpan(tmp_path / tujuan)
+        ws = openpyxl.load_workbook(tmp_path / tujuan)[R.nama_bulan]
+        sel = [c for c in ws["B"] if c.row > 5 and isinstance(c.value, str)]
+        return {c.value: (c.fill.fgColor.rgb, c.font.color.rgb if c.font.color else None) for c in sel}
+
+    lama = dict.fromkeys(["RUNFALCON 6 M", "RUNFALCON 6 M WIDE", "GAZELLE U"], ("FF333333", "FFFFFFFF"))
+    hijau = contoh.HIJAU.fgColor.rgb
+    nov = buat("okt.xlsx", "2026-11", ["BARU A"], "nov.xlsx")
+    assert nov.pop("BARU A")[0] in (hijau, contoh.HIJAU_MUDA.fgColor.rgb) and nov == lama
+    # acuan bulan yang sama: masih model baru
+    assert buat("nov.xlsx", "2026-11", [], "ulang.xlsx")["BARU A"][0] == hijau
+    # sebulan tanpa model baru, bulan sesudahnya tetap bisa hijau
+    lama["BARU A"] = lama["GAZELLE U"]
+    assert buat("nov.xlsx", "2026-12", [], "des.xlsx") == lama
+    jan = buat("des.xlsx", "2027-01", ["BARU B"], "jan.xlsx")
+    assert jan.pop("BARU B")[0] == hijau and jan == lama
+
+
+def test_posisi_abjad():
+    urut = ["GRANDCOURT 2.0 W", "GRAND COURT 3.0 M", "RUN 6.0 W", "RUN 6.5 M", "RUN 10 M", "RUN EASE M"]
+    assert sorted(urut, key=kunci_abjad) == urut
+    assert posisi_abjad("GRAND COURT 2.5 M", urut) == 1
+    assert posisi_abjad("RUN 6 EXTRA WIDE M", urut) == 2
+    assert posisi_abjad("AAA", urut) == 0
+    assert posisi_abjad("ZZZ", urut) == 6
+    assert posisi_abjad("AAA", []) == 0
+    # satu nama yang salah tempat tidak mengacaukan, dan baris kosong dilewati
+    assert posisi_abjad("D", ["A", "Z", "B", None, "C", "E", "F"]) == 5
+
+
+@pytest.mark.parametrize("nomor", [True, False])
+def test_model_baru_sesuai_abjad(berkas, tmp_path, nomor):
+    wb = openpyxl.load_workbook(berkas["report"])
+    ws, dc = wb["Oktober"], wb["Data Cutting"]
+    ws["V20"], ws["V21"] = "=SUM(P6:P17)", "catatan"
+    if nomor:
+        for i in range(4):
+            dc[f"A{6 + i}"] = i + 1
+    wb.save(tmp_path / "okt.xlsx")
+    contoh._lengkapi_shared_strings(tmp_path / "okt.xlsx")
+
+    R = Report(tmp_path / "okt.xlsx")
+    lama, baru = list(R.blok), ["SAMBA M", "ADIOS M", "HOOPS W", "HOOPS M"]
+    for m in baru:
+        R.tambah_blok(m, [("Quarter", 4, "OKC"), ("Heel", 2, "Manual")])
+    R.isi_ie("HOOPS M", 1, "Laser")
+    R.ganti_bulan("2026-11")
+    qty = {"RUNFALCON 6 M": 10, "DURAMO 11 W": 5, **dict.fromkeys(baru, 1)}
+    blok = {"RUNFALCON 6 M": "RUNFALCON 6 M", **{m: m for m in baru}}
+    R.isi_lpd({m: m for m in qty if m in R.baris}, qty, blok)
+    R.hitung()
+    R.simpan(tmp_path / "nov.xlsx")
+
+    # urutan model lama tidak berubah: di report contoh, GAZELLE memang di bawah
+    H = Report(tmp_path / "nov.xlsx")
+    assert [m for m in H.blok if m in lama] == lama
+    assert [m for m in H.blok if m in baru] == ["ADIOS M", "HOOPS M", "HOOPS W", "SAMBA M"]
+    assert list(H.blok)[0] == "ADIOS M"
+    urut = list(H.baris)
+    assert [m for m in urut if m in baru] == ["ADIOS M", "HOOPS M", "HOOPS W", "SAMBA M"]
+    assert urut[0] == "ADIOS M" and urut[-1] == "SAMBA M"
+    assert all(H.ref[m] == m for m in baru) and H.ref["GAZELLE U"] == "GAZELLE U"
+
+    ws = openpyxl.load_workbook(tmp_path / "nov.xlsx")
+    dc, bl = ws["Data Cutting"], ws["November"]
+    angka = openpyxl.load_workbook(tmp_path / "nov.xlsx", data_only=True)
+    n = 6 + len(urut)
+    assert dc[f"B{n}"].value == "GRAND TOTAL" and dc[f"H{n}"].value == f"=SUM(H6:H{n - 1})"
+    assert dc["J6"].value.startswith(f"=SUMPRODUCT(E6:E{n - 1}")
+    assert all(dc[f"L{i}"].value.lstrip("=+") == f"F{i}*H{i}" for i in range(6, n))
+    assert [dc[f"A{i}"].value for i in range(6, n)] == (
+        list(range(1, len(urut) + 1)) if nomor else [None] * len(urut)
+    )
+    assert {m: dc[f"H{i}"].value for i, m in enumerate(urut, 6) if dc[f"H{i}"].value} == qty
+    assert _hijau(tmp_path / "nov.xlsx") == set(baru)
+    # daftar model di Summary ikut urutan Data Cutting
+    assert [angka["Summary"][f"T{13 + i}"].value for i in range(len(urut))] == urut
+    # komponen dan tanda tetap di modelnya
+    assert _tanda(bl, "EFG")["RUNFALCON 6 M", "Tongue"] == "Laser"
+    assert _tanda(bl, "HIJ")["HOOPS M", "Heel"] == "Laser"
+    jumlah = next(c for c in bl["V"] if c.value and str(c.value).startswith("=SUM"))
+    assert jumlah.value == f"=SUM(P6:P{17 + 3 * 4})" and bl[f"V{jumlah.row + 1}"].value == "catatan"
+
+
 def test_acuan_terenkripsi_di_server(app, selesai):
     """Salinan report acuan dienkripsi DRM setelah diunggah: pesannya jelas, bukan kesalahan server."""
     B = app.extensions["auto_cutting"].simpanan.bulan(BULAN)
@@ -974,6 +1082,207 @@ def test_hasil_ditandai_usang_kalau_input_berubah(app, selesai):
     assert selesai.lihat()["hasil"]["usang"] is False
     selesai.post("/api/kamus/hapus", id=selesai.c.get("/api/kamus").get_json()["nama"][0]["id"])
     assert selesai.lihat()["hasil"]["usang"] is True
+
+
+@pytest.mark.parametrize("tata", ["biasa", "lain"])
+def test_baca_ie(tmp_path, tata):
+    (v,) = baca_ie(contoh.ie(tmp_path / "ie.xlsx", tata))
+    assert (v["sheet"], v["model"]) == ("Cutting", "RUNFALCON 6 M")
+    assert [(b["nama"], b["tanda"]) for b in v["baris"]] == [
+        ("Vamp", "OKC"),
+        ("Heel L/M (1st Cut)", "OKC"),
+        ("Tongue Up", "Manual"),
+        ("Logo", "Laser"),
+    ]
+    assert v["lewati"] == ["Vamp (SKIVING)"]
+
+
+def _banding(daftar, baris, simpanan=None, model="ABC U"):
+    baris = [dict(nama=n, tanda=t) for n, t in baris]
+    return {x["nama"]: (x["ie"], x["status"]) for x in bandingkan_ie(model, daftar, baris, simpanan or {})}
+
+
+def test_cocokkan_nama_ie():
+    baris = [
+        ("Toe Cap & Collar O'lay L/M (1st Cut)", "OKC"),
+        ("Recutting Toe Cap & Collar O'lay L/M", "Manual"),
+        ("Cutting Insole", "Manual"),
+        ("Tounge Lining", "Laser"),
+        ("Quarter", "OKC"),
+        ("Quarter", "Manual"),
+    ]
+    komp = ["Toe Cap (First Cut)", "Toe Cap (Re Cut)", "Collar Olay Lat/Med (Re Cut)", "Insole"]
+    hasil = _banding([*komp, "Tongue Lining", "Quarter", "Zzz"], baris)
+    assert hasil == {
+        "Toe Cap (First Cut)": ([0], "sama"),
+        "Toe Cap (Re Cut)": ([1], "sama"),
+        "Collar Olay Lat/Med (Re Cut)": ([1], "sama"),
+        "Insole": ([2], "sama"),
+        "Tongue Lining": ([3], "sama"),
+        "Quarter": ([4, 5], "mirip"),  # dua mesin berbeda, harus dicek
+        "Zzz": ([], ""),
+    }
+
+
+def test_jawaban_ie_diingat():
+    baris = [("Collar Up", "OKC"), ("Collar", "Manual")]
+    simpanan = {
+        "MODEL LAIN M": dict(sumber="", komp={"Collar": ["OKC", "Collar Up"], "Heel": ["OKC", "Collar Up"]})
+    }
+    # jawaban model lain tidak mengalahkan nama yang sama persis
+    assert _banding(["Collar", "Heel"], baris, simpanan) == {"Collar": ([1], "sama"), "Heel": ([0], "ingat")}
+    assert _banding(["Collar"], baris, simpanan, "MODEL LAIN W") == {"Collar": ([0], "ingat")}
+
+
+def _ie(k, model):
+    x = next(x for x in k.c.get(f"{API}/ie").get_json()["model"] if x["model"] == model)
+    return {c["nama"]: c["ie"] for c in x["komp"]}
+
+
+def test_isi_ie(app, selesai, berkas, tmp_path):
+    k, model = selesai, "RUNFALCON 6 M"
+    lama = _ie(k, model)
+    assert lama == {"Vamp": "OKC", "Tongue": "Manual", "Heel Lat": "Manual", "Heel Med": "Manual"}
+    kosong = k.lihat()["ie_kosong"]
+    f = k.kirim(f"{API}/ie/baca", contoh.ie(tmp_path / "IE Runfalcon.xlsx"))
+    kirim = dict(token=f["token"], varian=0)
+    h = k.post(f"{API}/ie/cocok", **kirim)
+    assert (h["model"], h["beda_model"]) == (model, False)
+    assert {x["nama"]: (x["ie"], x["status"]) for x in h["komp"]} == {
+        "Vamp": ([0], "sama"),
+        "Tongue": ([2], "mirip"),
+        "Heel Lat": ([1], "sama"),
+        "Heel Med": ([1], "sama"),
+    }
+    assert not k.lihat()["hasil"]["usang"]  # belum disimpan, jadi belum ada yang berubah
+
+    pilihan = [dict(nama="Vamp", tanda=""), dict(nama="Tongue", ie=3), dict(nama="Heel Lat", ie=1)]
+    k.post(f"{API}/ie/simpan", **kirim, model=model, pilihan=pilihan)
+    baru = {"Vamp": "", "Tongue": "Laser", "Heel Lat": "OKC", "Heel Med": "Manual"}
+    assert _ie(k, model) == baru
+    assert k.lihat()["hasil"]["usang"]
+
+    # model dari PFC, yang tadinya tanpa IE
+    assert k.post(f"{API}/ie/cocok", **kirim, model=SAMBA)["beda_model"]
+    k.post(f"{API}/ie/simpan", **kirim, model=SAMBA, pilihan=[dict(nama="Quarter", tanda="OKC")])
+    assert k.lihat()["ie_kosong"] == kosong - 1
+
+    k.post(f"{API}/proses")
+    wb = openpyxl.load_workbook(io.BytesIO(k.unduh("report")))
+    ws, asli = wb["November"], openpyxl.load_workbook(berkas["report"])["Oktober"]
+    ie = _tanda(ws, "HIJ")
+    assert {n: ie[model, n] for n in baru} == baru
+    assert ie[SAMBA, "Quarter"] == "OKC"
+    sama = {x: v for x, v in _tanda(asli, "HIJ").items() if x[0] != model}
+    assert {x: ie[x] for x in sama} == sama
+    assert _tanda(ws, "EFG")[model, "Vamp"] == "OKC"  # Dev tidak ikut berubah
+    vamp = next(n for n in range(6, ws.max_row) if ws[f"C{n}"].value == "Vamp")
+    assert ws[f"I{vamp + 1}"].font.b and not ws[f"H{vamp}"].font.b
+    angka = openpyxl.load_workbook(io.BytesIO(k.unduh("report")), data_only=True)["November"]
+    assert [angka[f"{x}{vamp + 4}"].value for x in "HIJ"] == [1, 1, 1]
+
+    # nama yang sudah dijawab tidak ditanyakan lagi
+    lagi = {x["nama"]: x["status"] for x in k.post(f"{API}/ie/cocok", **kirim)["komp"]}
+    assert lagi["Tongue"] == "ingat"
+    k.post(f"{API}/ie/hapus", model=model)
+    assert _ie(k, model) == lama
+
+
+def test_isi_dev_kosong_dari_pfc(app, berkas, tmp_path):
+    """Dev yang kosong di report acuan diisi dari PFC. Dev yang sudah ada tidak berubah."""
+    model = "RUNFALCON 6 M"
+    wb = openpyxl.load_workbook(berkas["report"])
+    ws = wb["Oktober"]
+    for n, nama in ((6, "Quarter Lining"), (7, "Toe Cap"), (8, "Quarter")):
+        ws[f"C{n}"] = nama
+    for x in ("E6", "F7"):
+        ws[x] = None  # Quarter (baris 8) tetap Manual, walaupun di PFC OKC
+    acuan = tmp_path / "acuan.xlsx"
+    wb.save(acuan)
+    contoh._lengkapi_shared_strings(acuan)
+
+    k = Klien(app)
+    for f in (berkas["lpd"], acuan):
+        assert "galat" not in k.unggah(f)
+    token = k.kirim(f"{API}/pfc", berkas["pfc"])["token"]
+    for m in (SAMBA, LEBAR):
+        k.post(f"{API}/model", model=m, aksi="pfc", token=token)
+
+    def dev():
+        x = next(x for x in k.c.get(f"{API}/ie").get_json()["model"] if x["model"] == model)
+        return [c["dev"] for c in x["komp"]]
+
+    assert dev() == ["", "", "Manual", "Manual"]
+    assert k.lihat()["dev_kurang"] == 1
+    kirim = dict(token=token, model=model)
+    h = k.post(f"{API}/dev/cocok", **kirim)
+    assert [(x["nama"], x["status"]) for x in h["komp"]] == [("Quarter Lining", "mirip"), ("Toe Cap", "sama")]
+    assert h["baris"][h["komp"][1]["ie"][0]]["tanda"] == "Laser"
+    k.post(f"{API}/dev/simpan", status=400, **kirim, pilihan=[dict(nama="Toe Cap", tanda="")])
+    k.post(f"{API}/dev/cocok", status=400, token="../../dev", model=model)
+    pilihan = [
+        dict(nama="Quarter Lining", tanda="OKC"),
+        dict(nama="Toe Cap", ie=h["komp"][1]["ie"][0]),
+        dict(nama="Quarter", tanda="OKC"),
+    ]
+    k.post(f"{API}/dev/simpan", **kirim, pilihan=pilihan)
+    assert dev() == ["OKC", "Laser", "Manual", "Manual"]
+    assert k.lihat()["dev_kurang"] == 0
+    k.post(f"{API}/dev/cocok", status=400, **kirim)  # sudah lengkap
+
+    k.post(f"{API}/proses")
+    isi = k.unduh("report")
+    hasil = openpyxl.load_workbook(io.BytesIO(isi))["November"]
+    tanda = _tanda(hasil, "EFG")
+    assert [tanda[model, x] for x in ("Quarter Lining", "Toe Cap", "Quarter")] == ["OKC", "Laser", "Manual"]
+    assert hasil["E6"].font.b and hasil["F7"].font.b
+    angka = openpyxl.load_workbook(io.BytesIO(isi), data_only=True)["November"]
+    assert [angka[f"{x}10"].value for x in "EFG"] == [1, 1, 2]
+    k.post(f"{API}/dev/hapus", model=model)
+    assert dev() == ["", "", "Manual", "Manual"]
+
+
+def test_ie_ditolak(selesai, tmp_path):
+    k = selesai
+    f = k.kirim(f"{API}/ie/baca", contoh.ie(tmp_path / "ie.xlsx", model="TIDAK ADA U"))
+    kirim = dict(token=f["token"], varian=0)
+    assert k.post(f"{API}/ie/cocok", **kirim)["model"] is None
+    ok = dict(nama="Vamp", ie=0)
+    for ubah in (
+        dict(model="GAZELLE U"),  # tidak jalan bulan ini
+        dict(token="../../kamus"),
+        dict(varian=5),
+        dict(pilihan=[]),
+        dict(pilihan=[dict(ok, ie=99)]),
+        dict(pilihan=[dict(nama="Vamp", tanda="Robot")]),
+    ):
+        k.post(f"{API}/ie/simpan", status=400, **(dict(kirim, model=SAMBA, pilihan=[ok]) | ubah))
+    # file IE di langkah File diarahkan ke halamannya, dan file lain ditolak di halaman IE
+    assert "halaman Projection" in k.unggah(tmp_path / "ie.xlsx")["galat"]
+    r = k.c.post(f"{API}/ie/baca", headers=HEADER, data={"file": (io.BytesIO(_xlsx_kosong()), "x.xlsx")})
+    assert r.status_code == 400 and "MACHINE" in r.get_json()["pesan"]
+
+
+def test_json_terkunci_sebentar(tmp_path, monkeypatch):
+    asli, gagal = os.replace, [1, 1]
+
+    def terkunci(asal, tujuan):
+        if gagal:
+            gagal.pop()
+            raise PermissionError
+        asli(asal, tujuan)
+
+    monkeypatch.setattr(os, "replace", terkunci)
+    path = str(tmp_path / "x.json")
+    tulis_json(path, [1])
+    assert baca_json(path, None) == [1]
+    assert os.listdir(tmp_path) == ["x.json"]
+
+
+def _xlsx_kosong():
+    isi = io.BytesIO()
+    openpyxl.Workbook().save(isi)
+    return isi.getvalue()
 
 
 def test_daily_asli_dihapus_datanya_tetap(app, selesai):

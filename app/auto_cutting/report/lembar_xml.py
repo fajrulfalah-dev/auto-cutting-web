@@ -1,5 +1,6 @@
 """Pengeditan sheet Excel langsung di XML, supaya format dan grafik tetap utuh."""
 
+import itertools
 import re
 
 from lxml import etree
@@ -24,8 +25,8 @@ POLA_RUJUKAN = re.compile(
 )
 
 
-def geser_rumus(rumus: str, mulai: int, sheet: str, di_sheet_itu: bool) -> str:
-    """Sesuaikan rujukan ke `sheet` setelah satu baris disisipkan di baris `mulai`.
+def geser_rumus(rumus: str, mulai: int, sheet: str, di_sheet_itu: bool, jumlah: int = 1) -> str:
+    """Sesuaikan rujukan ke `sheet` setelah `jumlah` baris disisipkan di baris `mulai`.
 
     di_sheet_itu: rumusnya berada di sheet itu sendiri, jadi rujukan tanpa nama sheet ikut digeser.
     """
@@ -36,14 +37,18 @@ def geser_rumus(rumus: str, mulai: int, sheet: str, di_sheet_itu: bool) -> str:
         tujuan = m[2][:-1].strip("'") if m[2] else None
         if tujuan != sheet and not (tujuan is None and di_sheet_itu):
             return m[0]
-        naik = lambda n: str(int(n) + (int(n) >= mulai))
+        naik = lambda n: str(int(n) + jumlah * (int(n) >= mulai))
         return (m[2] or "") + m[3] + naik(m[4]) + (f":{m[5]}{naik(m[6])}" if m[5] else "")
 
     return POLA_RUJUKAN.sub(ganti, rumus)
 
 
-def geser_rentang(rentang: str, mulai: int, perluas_satu_baris: bool) -> str:
-    """Geser daftar rentang ("E6:M9 K12"). Rentang yang berakhir tepat di atas `mulai` ikut diperluas."""
+def geser_rentang(
+    rentang: str, mulai: int, perluas_satu_baris: bool, jumlah: int = 1, perluas: bool = True
+) -> str:
+    """Geser daftar rentang ("E6:M9 K12"). Rentang yang berakhir tepat di atas `mulai` ikut diperluas,
+    kecuali perluas=False.
+    """
     hasil = []
     for r in rentang.split():
         m = re.fullmatch(r"([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?", r)
@@ -51,9 +56,9 @@ def geser_rentang(rentang: str, mulai: int, perluas_satu_baris: bool) -> str:
             hasil.append(r)
             continue
         a, z = int(m[2]), int(m[4] or m[2])
-        if z >= mulai or (z == mulai - 1 and (perluas_satu_baris or a < z)):
-            z += 1
-        a += a >= mulai
+        if z >= mulai or (perluas and z == mulai - 1 and (perluas_satu_baris or a < z)):
+            z += jumlah
+        a += jumlah * (a >= mulai)
         hasil.append(f"{m[1]}{a}:{m[3] or m[1]}{z}" if m[3] or a != z else f"{m[1]}{a}")
     return " ".join(hasil)
 
@@ -108,25 +113,34 @@ class Lembar:
             self.r[n] = e
         return self.r[n]
 
-    def sisipkan(self, n):
-        """Geser baris n dan seterusnya satu ke bawah, beserta semua rujukan di sheet ini."""
+    def sisipkan(self, n, jumlah=1, blok_baru=False):
+        """Geser baris n dan seterusnya `jumlah` ke bawah, beserta semua rujukan di sheet ini.
+
+        blok_baru: baris itu bukan lanjutan baris di atasnya, jadi format bersyarat di atasnya tidak diperluas.
+        """
         for k in sorted((k for k in self.r if k >= n), reverse=True):
             e = self.r.pop(k)
-            e.set("r", str(k + 1))
-            self.r[k + 1] = e
+            e.set("r", str(k + jumlah))
+            self.r[k + jumlah] = e
             for c in e:
-                c.set("r", kol(c.get("r")) + str(k + 1))
-        for e in self.x.iter(etree.Element):
+                c.set("r", kol(c.get("r")) + str(k + jumlah))
+        if blok_baru:
+            sqref = lambda s: geser_rentang(s, n, False, jumlah, False)
+        else:
+            sqref = lambda s: geser_rentang(s, n, True, jumlah)
+        # di dalam sheetData hanya rumus yang memuat rujukan, jadi sel lain dilewati supaya cepat
+        luar = (e for anak in self.x if anak is not self.sd for e in anak.iter(etree.Element))
+        for e in itertools.chain(self.sd.iter(Q + "f"), luar):
             jenis = etree.QName(e).localname
             if jenis in ("f", "formula", "formula1", "formula2") and e.text:
-                e.text = geser_rumus(e.text, n, self.nama, True)
+                e.text = geser_rumus(e.text, n, self.nama, True, jumlah)
             elif jenis == "sqref" and e.text:
-                e.text = geser_rentang(e.text, n, True)
+                e.text = sqref(e.text)
             for a in ("ref", "sqref"):
                 if e.get(a) and jenis not in ("dimension", "selection"):
-                    e.set(a, geser_rentang(e.get(a), n, a == "sqref"))
+                    e.set(a, sqref(e.get(a)) if a == "sqref" else geser_rentang(e.get(a), n, False, jumlah))
             if jenis == "brk" and e.getparent().tag == Q + "rowBreaks" and int(e.get("id")) >= n:
-                e.set("id", str(int(e.get("id")) + 1))
+                e.set("id", str(int(e.get("id")) + jumlah))
 
     def sel(self, ref, buat=False):
         """Elemen sel. Kalau belum ada: None, atau dibuat jika buat=True."""
