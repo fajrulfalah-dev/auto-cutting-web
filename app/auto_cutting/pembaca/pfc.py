@@ -76,6 +76,35 @@ def _pasangkan(jangkar: list[tuple], judul: list[tuple[int, float, float]], semu
     return hasil
 
 
+def _baris_lanjutan(W: list[tuple], baris: list[tuple], kiri: float, batas: float, ph: tuple) -> list[tuple]:
+    """Baris tabel sesudah nomor yang tidak terbaca urut -> [(nomor, nama, pcs, bawah)]
+
+    Nomornya bisa hilang, salah, atau menempel ke nama, jadi yang dicari adalah nama dan pcs yang sejajar.
+    W = semua kata di halaman, kiri = tepi kanan kolom nomor, batas = tepi kanan kolom nama.
+    """
+    tengah = lambda w: (w[1] + w[3]) / 2
+    pusat = [b[4] for b in baris]
+    tinggi = baris[-1][3] - baris[-1][5]
+    jarak = pusat[-1] - pusat[-2] if len(pusat) > 1 else tinggi * 2
+    kolom = [w for w in W if w[0] > kiri and w[2] < batas + 5 and re.search(r"\w", w[4])]
+    angka = [w for w in W if ph[0] - 15 < w[0] < ph[2] + 15 and re.fullmatch(r"\d{1,2}", w[4])]
+    hasil, y = [], pusat[-1]
+    while True:
+        calon = [w for w in kolom if y + jarak * 0.4 < tengah(w) < y + jarak * 2.2]
+        calon = [w for w in calon if re.search("[A-Za-z]{2}", w[4])]
+        if not calon:
+            return hasil
+        w = min(calon, key=tengah)
+        nama = sorted(x for x in kolom if abs(tengah(x) - tengah(w)) < (w[3] - w[1]) / 2)
+        pcs = [x for x in angka if abs(tengah(x) - tengah(w)) < max(5, jarak * 0.45)]
+        if not pcs:  # bukan baris tabel, misalnya sudah masuk ke gambar kotak
+            return hasil
+        y = tengah(w)
+        nomor = baris[-1][0] + len(hasil) + 1
+        pc = min(pcs, key=lambda x: abs(tengah(x) - y))
+        hasil.append((nomor, " ".join(x[4] for x in nama), int(pc[4]), w[3]))
+
+
 def _dev(mesin: list[str]) -> str:
     """Prioritas mesin: OKC, lalu Laser, sisanya Manual."""
     m = " ".join(mesin).upper()
@@ -84,8 +113,11 @@ def _dev(mesin: list[str]) -> str:
     return "Laser" if "LASER" in m else "Manual"
 
 
-def baca_pfc(path: str) -> list[tuple[str, int, str, str]]:
-    """Halaman Cutting Die Specification -> [(komponen, pcs, OKC/Laser/Manual, mesin)]"""
+def baca_pfc(path: str, terlewat: list[int] | None = None) -> list[tuple[str, int, str, str]]:
+    """Halaman Cutting Die Specification -> [(komponen, pcs, OKC/Laser/Manual, mesin)]
+
+    terlewat: diisi nomor komponen yang hilang dari urutan, supaya pengguna bisa diberi tahu.
+    """
     try:
         import pymupdf
     except ImportError:
@@ -93,6 +125,7 @@ def baca_pfc(path: str) -> list[tuple[str, int, str, str]]:
     hasil = []
     ada_hal = False
     sudah = set()
+    terbaca = set()
     with pymupdf.open(path) as pdf:
         for hal in pdf:
             L = []
@@ -107,6 +140,7 @@ def baca_pfc(path: str) -> list[tuple[str, int, str, str]]:
             kh = next((x for x in L if x[4].upper().startswith("COMPONENT NAME")), None)
             ph = next((x for x in L if x[4].upper().startswith("PIECE")), None)
             kotak = [] if kh else baca_kotak(hal)
+            terbaca.update(k[0] for k in kotak)
             for no, nm, pc, ms in kotak:  # tanpa tabel daftar: tiap komponen punya kotak sendiri
                 if (no, nm) not in sudah:
                     sudah.add((no, nm))
@@ -138,9 +172,15 @@ def baca_pfc(path: str) -> list[tuple[str, int, str, str]]:
                     ),
                     None,
                 )
-                baris.append((int(n[4]), " ".join(x[4] for x in nm), int(pc[4]) if pc else 2, n[3]))
+                baris.append(
+                    (int(n[4]), " ".join(x[4] for x in nm), int(pc[4]) if pc else 2, n[3], tengah(n), n[1])
+                )
+                kolom_nomor = n[2]
             if not baris:
                 continue
+            lanjutan = _baris_lanjutan(hal.get_text("words"), baris, kolom_nomor, batas, ph) if ph else []
+            baris = [b[:4] for b in baris] + lanjutan
+            terbaca.update(b[0] for b in baris)
             bawah = max(b[3] for b in baris)
             kotak = []
             for no, nm, _, _ in baris:  # kotak gambar tiap komponen
@@ -188,6 +228,8 @@ def baca_pfc(path: str) -> list[tuple[str, int, str, str]]:
                     mesin[no] = mesin_di_bawah(hal, j, jangkar)
             for no, nm, pc, _ in baris:
                 hasil.append((nm, pc, _dev(mesin[no]), ", ".join(mesin[no])))
+    if terlewat is not None and terbaca:
+        terlewat += sorted(set(range(1, max(terbaca))) - terbaca)
     if not ada_hal:
         raise ValueError(
             "Halaman Cutting Die Specification tidak ditemukan, atau PDF-nya hasil scan (teksnya tidak bisa dibaca)."

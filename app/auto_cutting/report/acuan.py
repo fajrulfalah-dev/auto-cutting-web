@@ -30,6 +30,10 @@ class Acuan:
             ],
         )
 
+    def tambah_komponen(self, nama, komp, pcs, dev):
+        """Tambah satu komponen di akhir blok. Harus sejalan dengan Report.tambah_komponen."""
+        self.blok[nama]["komp"].append(dict(baris=0, nama=komp, pcs=pcs, dev=dev, lama="", ie=None))
+
 
 def ringkas_report(path: str) -> dict:
     """Ringkasan report acuan yang bisa disimpan sebagai JSON (lihat Acuan)."""

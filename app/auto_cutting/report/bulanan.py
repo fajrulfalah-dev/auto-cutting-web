@@ -1,13 +1,15 @@
 """Report bulanan: baca, isi, hitung, dan simpan."""
 
 import collections
+import copy
+import posixpath
 import re
 import zipfile
 
 from lxml import etree
 
 from ..nama import kosong, sheet_data_cutting, teks
-from .lembar_xml import RID, Lembar, Q, kol, nkol
+from .lembar_xml import RID, Lembar, Q, geser_rumus, kol, nkol
 
 NAMA_BULAN = [
     "Januari",
@@ -39,6 +41,8 @@ BULAN_EN = [
     "December",
 ]
 
+MERAH, HIJAU = "FFFF0000", "FF92D050"  # Data Cutting: tidak jalan, model baru bulan ini
+
 SINGKAT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
@@ -57,7 +61,9 @@ class Report:
         self.ssx = etree.fromstring(self.isi["xl/sharedStrings.xml"])
         self.ss = ["".join(t.text or "" for t in si.iter(Q + "t")) for si in self.ssx]
         self.ssi = {}
-        st = etree.fromstring(self.isi["xl/styles.xml"])
+        self.stx = st = etree.fromstring(self.isi["xl/styles.xml"])
+        self.gaya_berubah = False
+        self.ganti_acuan = False  # True kalau acuannya report bulan lain (lihat ganti_bulan)
         isi = []
         for f in st.find(Q + "fills"):
             g = f.find(".//" + Q + "fgColor")
@@ -96,6 +102,22 @@ class Report:
         """Warna isian sel (ARGB), atau teks kosong."""
         s = L.gaya(ref)
         return self.warna[int(s)] if s else ""
+
+    def gaya_berwarna(self, s, warna):
+        """Indeks gaya baru: sama dengan gaya s, tetapi isiannya `warna`. Gaya lama tidak berubah."""
+        fills, xfs = self.stx.find(Q + "fills"), self.stx.find(Q + "cellXfs")
+        isian = etree.SubElement(etree.SubElement(fills, Q + "fill"), Q + "patternFill", patternType="solid")
+        etree.SubElement(isian, Q + "fgColor", rgb=warna)
+        etree.SubElement(isian, Q + "bgColor", indexed="64")
+        xf = copy.deepcopy(xfs[int(s or 0)])
+        xf.set("fillId", str(len(fills) - 1))
+        xf.set("applyFill", "1")
+        xfs.append(xf)
+        for e in (fills, xfs):
+            e.set("count", str(len(e)))
+        self.warna.append(warna)
+        self.gaya_berubah = True
+        return str(len(xfs) - 1)
 
     def _baca(self):
         """Baca blok model di sheet bulan dan baris model di Data Cutting."""
@@ -230,6 +252,77 @@ class Report:
             etree.SubElement(r, Q + "formula").text = f'NOT(ISERROR(SEARCH("x",E{mulai})))'
             cf.addprevious(e)
 
+    def tambah_komponen(self, nama, komp, pcs, dev):
+        """Tambah satu komponen di akhir blok yang sudah ada. Harus sejalan dengan Acuan.tambah_komponen.
+
+        Actual diisi belakangan dan IE dikosongkan. Baris di bawahnya turun satu.
+        """
+        L, b = self.bl, self.blok[nama]
+        n = b["total"]
+        asal = L.r[b["komp"][-1]["baris"]]  # di atas baris total bisa ada baris kosong
+        kotak = [f'{k}{c["baris"]}' for c in reversed(b["komp"]) for k in "EFGHIJKLM"]
+        sx = next((L.gaya(x) for x in kotak if L.nilai(x)), None)
+        so = next((L.gaya(x) for x in kotak if not L.nilai(x)), None)
+        self._sisipkan_baris(n)
+        e = L.baris(n)
+        for a, v in asal.attrib.items():
+            if a != "r":
+                e.set(a, v)
+        for c in asal:
+            if c.get("s"):
+                etree.SubElement(e, Q + "c", r=kol(c.get("r")) + str(n), s=c.get("s"))
+        L.set(f"B{n}", len(b["komp"]) + 1, s=L.gaya(f"B{n}"))
+        L.set(f"C{n}", komp, s=L.gaya(f"C{n}"))
+        L.set(f"D{n}", pcs, s=L.gaya(f"D{n}"))
+        for k in "EFGHIJKLM":
+            L.set(f"{k}{n}", s=so)
+        L.set({"OKC": "E", "Laser": "F", "Manual": "G"}[dev] + str(n), "X", s=sx)
+        b["komp"].append(dict(baris=n, nama=komp, pcs=pcs, dev=dev, lama=""))
+        b["per_pcs"] = b.get("per_pcs") or pcs != 2
+        self._rumus_total(nama)
+
+    def _sisipkan_baris(self, n):
+        """Sisipkan baris kosong di sheet bulan dan sesuaikan semua yang merujuk ke baris di bawahnya."""
+        L = self.bl
+        L.sisipkan(n)
+        for x in (self.dc, self.sm, self.am):
+            if x is not None:
+                for f in x.x.iter(Q + "f"):
+                    if f.text:
+                        f.text = geser_rumus(f.text, n, self.nama_bulan, False)
+        for d in self.wb.iter(Q + "definedName"):
+            if d.text:
+                d.text = geser_rumus(d.text, n, self.nama_bulan, False)
+        self._geser_lampiran(n)
+        for b in self.blok.values():
+            b["awal"] += b["awal"] >= n
+            b["total"] += b["total"] >= n
+            for c in b["komp"]:
+                c["baris"] += c["baris"] >= n
+        self.ujung += 1
+        self._t = ()
+
+    def _geser_lampiran(self, n):
+        """Geser gambar dan komentar di sheet bulan. Nomor baris gambar dimulai dari 0."""
+        folder, nama = posixpath.split(self.bl.path)
+        rel = self.isi.get(f"{folder}/_rels/{nama}.rels")
+        if rel is None:
+            return
+
+        def naik(batas):
+            return lambda m: m[1] + str(int(m[2]) + (int(m[2]) >= batas)).encode()
+
+        for r in etree.fromstring(rel):
+            tujuan = r.get("Target")
+            path = posixpath.normpath(posixpath.join("/" + folder, tujuan)).lstrip("/")
+            if r.get("TargetMode") == "External" or path not in self.isi:
+                continue
+            jenis = r.get("Type").rsplit("/", 1)[-1]
+            if jenis in ("drawing", "vmlDrawing"):
+                self.isi[path] = re.sub(rb"(<(?:\w+:)?[rR]ow>)(\d+)", naik(n - 1), self.isi[path])
+            elif jenis in ("comments", "threadedComment"):
+                self.isi[path] = re.sub(rb'(\bref="[A-Z]+)(\d+)', naik(n), self.isi[path])
+
     def _rumus_total(self, nama):
         """Tulis ulang rumus baris total satu blok."""
         b = self.blok[nama]
@@ -239,16 +332,15 @@ class Report:
         for k in "EFGHIJKLM":
             L.set(f"{k}{t}", 0, f"SUBTOTAL(3,{k}{a}:{k}{z})", L.gaya(f"{k}{t}"))
         L.set(f"P{t}", 0, f"D{t}", L.gaya(f"P{t}"))
-        dua = all(c["pcs"] == 2 for c in b["komp"])
+        per_pcs = b.get("baru") or b.get("per_pcs") or "SUMPRODUCT" in (L.rumus(f"Q{t}") or "")
+        per_pcs = per_pcs and any(c["pcs"] != 2 for c in b["komp"])
         for k, p, q in (("Q", "E", "F"), ("R", "H", "I"), ("S", "K", "L")):
-            if b.get("baru") and not dua:
+            if per_pcs:
                 f = f'SUMPRODUCT(({p}{a}:{q}{z}<>"")*D{a}:D{z})'
             else:
                 f = f"SUM({p}{t}:{q}{t})*2"
             L.set(f"{k}{t}", 0, f, L.gaya(f"{k}{t}"))
-        L.set(
-            f"T{t}", 0, f"S{t}/D{t}" if b.get("baru") and not dua else f"(K{t}+L{t})*2/D{t}", L.gaya(f"T{t}")
-        )
+        L.set(f"T{t}", 0, f"S{t}/D{t}" if per_pcs else f"(K{t}+L{t})*2/D{t}", L.gaya(f"T{t}"))
 
     def cek_rumus(self, nama):
         """Rumus total yang rentangnya tidak pas dengan bloknya diperbaiki. True jika ada perbaikan."""
@@ -276,7 +368,10 @@ class Report:
                     L.set(f"{k}{n}", s=so or s)
 
     def isi_lpd(self, lpd2baris, qty, m2blok):
-        """lpd2baris: {model LPD: nama baris Data Cutting}. Model tanpa baris ditambahkan (hijau)."""
+        """lpd2baris: {model LPD: nama baris Data Cutting}. Model tanpa baris ditambahkan (hijau).
+
+        Hijau dari bulan sebelumnya dihapus, jadi yang hijau hanya model baru bulan ini.
+        """
         D = self.dc
         aw = self.aw
         baru = [m for m in qty if m not in lpd2baris]
@@ -285,20 +380,30 @@ class Report:
         cari = lambda w, q: next(
             (r for r in self.baris.values() if self.warna_sel(D, f"B{r}") == w and q(r)), None
         )
-        merah = cari("FFFF0000", lambda r: D.nilai(f"C{r}"))
-        hijau = cari("FF92D050", lambda r: D.nilai(f"H{r}"))
+        merah = cari(MERAH, lambda r: D.nilai(f"C{r}"))
+        hijau = cari(HIJAU, lambda r: D.nilai(f"H{r}"))
         biasa = next(
             (
                 r
                 for r in self.baris.values()
-                if D.nilai(f"H{r}") and self.warna_sel(D, f"B{r}") not in ("FFFF0000", "FF92D050")
+                if D.nilai(f"H{r}") and self.warna_sel(D, f"B{r}") not in (MERAH, HIJAU)
             ),
             None,
         )
-        merah, hijau, biasa = [x or aw for x in (merah, hijau, biasa)]
+        ada_hijau, ada_biasa = bool(hijau), bool(biasa)
+        merah, biasa = merah or aw, biasa or aw
+        hijau = hijau or biasa
         if n0:
             self._geser(gt, n0)
         gaya = {r: {k: D.gaya(f"{k}{r}") for k in "ABCDEFGHJLNP"} for r in (merah, hijau, biasa)}
+        gaya_baru = dict(gaya[hijau])
+        if n0 and not ada_hijau:  # acuan tidak punya baris hijau untuk ditiru
+            gaya_baru["B"] = self.gaya_berwarna(gaya_baru["B"], HIJAU)
+
+        def hapus_hijau(n):
+            for k in "ABCDEFGHJLNP":
+                if self.warna_sel(D, f"{k}{n}") == HIJAU:
+                    D.sel(f"{k}{n}").set("s", gaya[biasa].get(k) or "0")
 
         def pakai(n, r, kolom="BCDEFGH"):
             for k in kolom:
@@ -316,7 +421,7 @@ class Report:
         jalan = {b: m for m, b in lpd2baris.items()}
         for b, n in list(self.baris.items()) + [(None, n) for _, n in self.dobel]:
             if b in jalan:
-                if self.warna_sel(D, f"B{n}") == "FFFF0000" or D.nilai(f"C{n}"):
+                if self.warna_sel(D, f"B{n}") == MERAH or D.nilai(f"C{n}"):
                     pakai(n, biasa)
                 D.set(f"C{n}", s=D.gaya(f"C{n}"))
                 rujuk(n, jalan[b])
@@ -325,12 +430,14 @@ class Report:
                 pakai(n, merah)
                 D.set(f"C{n}", "NOT RUNNING", s=D.gaya(f"C{n}"))
                 D.set(f"H{n}", s=D.gaya(f"H{n}"))
+            if self.ganti_acuan and ada_biasa:
+                hapus_hijau(n)
         for i, m in enumerate(baru):
             n = gt + i
             D.baris(n)
             for k in "ABCDEFGHJLNP":
-                if gaya[hijau].get(k):
-                    D.sel(f"{k}{n}", True).set("s", gaya[hijau][k])
+                if gaya_baru.get(k):
+                    D.sel(f"{k}{n}", True).set("s", gaya_baru[k])
             D.set(f"B{n}", m, s=D.gaya(f"B{n}"))
             rujuk(n, m)
             D.set(f"H{n}", qty[m], s=D.gaya(f"H{n}"))
@@ -404,6 +511,7 @@ class Report:
         pesan = []
         kini = [i for i in range(12) if lama.strip().lower() in (NAMA_BULAN[i].lower(), BULAN_EN[i].lower())]
         beda = not kini or kini[0] != bl
+        self.ganti_acuan = beda
         if beda:
             if baru in self.path:
                 raise SystemExit(f"Sheet {baru} sudah ada di report acuan.")
@@ -556,6 +664,8 @@ class Report:
             cp.set("fullCalcOnLoad", "1")
         tos = lambda x: etree.tostring(x, xml_declaration=True, encoding="UTF-8", standalone=True)
         self.isi["xl/sharedStrings.xml"] = tos(self.ssx)
+        if self.gaya_berubah:
+            self.isi["xl/styles.xml"] = tos(self.stx)
         self.isi["xl/workbook.xml"] = tos(self.wb)
         if self.isi.pop("xl/calcChain.xml", None):  # urutan hitung dibuat ulang oleh Excel
             for p, a in (("[Content_Types].xml", "PartName"), ("xl/_rels/workbook.xml.rels", "Target")):

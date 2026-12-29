@@ -9,7 +9,7 @@ from flask import Blueprint, abort, jsonify, request
 
 from ..galat import Salah
 from ..layanan import analisa
-from ..nama import sama_model, teks
+from ..nama import cocok_komp, kosong, padat, sama_model, saran, teks, urai_komp
 from ..pembaca import baca_pfc
 from ..penyimpanan import Bulan, baca_json, tulis_json
 from .konteks import simpanan, tampil
@@ -22,20 +22,24 @@ rute = Blueprint("model", __name__, url_prefix="/api/bulan")
 
 @rute.post("/<b>/pfc")
 def pfc(b):
-    """Baca PFC dan kembalikan komponennya untuk dicek dulu, belum disimpan ke model."""
+    """Baca PFC dan kembalikan komponennya untuk dicek dulu, belum disimpan ke model.
+
+    Kalau `model` dikirim (langkah Nama), tiap komponen dibandingkan dengan daftar model itu.
+    """
     B = simpanan().bulan(b)
     f = request.files.get("file")
     if not f or not (f.filename or "").lower().endswith(".pdf"):
         raise Salah("Pilih file PDF.")
     isi = f.read()
     token = hashlib.md5(isi).hexdigest()  # PDF yang sama selalu memakai file yang sama
-    os.makedirs(B.p("pfc"), exist_ok=True)
-    path = B.p("pfc", token + ".pdf")
-    if not os.path.exists(path):
-        with open(path, "wb") as g:
+    nama = os.path.basename(f.filename.replace("\\", "/"))
+    with simpanan().kunci:
+        path = B.path_pfc(token, nama)
+        with open(path, "wb") as g:  # selalu ditulis: salinan lama bisa sudah dienkripsi DRM di server
             g.write(isi)
     try:
-        komp = baca_pfc(path)
+        terlewat = []
+        komp = baca_pfc(path, terlewat)
     except ValueError as e:
         os.remove(path)
         raise Salah(str(e)) from e
@@ -43,9 +47,34 @@ def pfc(b):
         os.remove(path)
         log.exception("PFC gagal dibaca.")
         raise Salah("PDF tidak bisa dibuka. Mungkin rusak atau berpassword.") from e
-    nama = os.path.basename(f.filename.replace("\\", "/"))
-    tulis_json(B.p("pfc", token + ".json"), dict(nama=nama, komp=komp))
-    return jsonify(token=token, nama=nama, komp=[dict(nama=a, pcs=n, dev=d, mesin=m) for a, n, d, m in komp])
+    tulis_json(B.p("pfc", token + ".json"), dict(nama=nama, komp=komp, pdf=os.path.basename(path)))
+    isi_pfc = [dict(nama=a, pcs=n, dev=d, mesin=m) for a, n, d, m in komp]
+    if request.form.get("model"):
+        with simpanan().kunci:
+            rep = analisa(simpanan(), simpanan().bulan(b))["rep"]
+        blok = rep.blok.get(request.form["model"]) if rep else None
+        if not blok:
+            raise Salah("Model ini tidak ada lagi di daftar. Muat ulang halaman.")
+        _bandingkan(isi_pfc, [c["nama"] for c in blok["komp"]], request.form.get("daily", ""))
+    return jsonify(token=token, nama=nama, komp=isi_pfc, terlewat=terlewat)
+
+
+def _bandingkan(isi_pfc: list[dict], daftar: list[str], daily: str) -> None:
+    """Tandai komponen PFC: `ada` (sudah di daftar model), `mirip` (perlu dicek), `cocok` (nama di daily)."""
+    daftar = list(daftar)
+    for c in isi_pfc:
+        c["nama"] = c["nama"].replace(";", ",")  # titik koma adalah pemisah di kamus
+        c["ada"] = next(
+            (x for x in daftar if padat(x) == padat(c["nama"]) or urai_komp(x) == urai_komp(c["nama"])), None
+        )
+        c["mirip"] = "" if c["ada"] else saran(c["nama"], daftar, urai_komp)
+        c["cocok"] = not c["ada"] and bool(cocok_komp(daily, [c["nama"]]))
+    # komponen yang tertulis dua kali di PFC cukup ditawarkan sekali
+    baru = []
+    for c in isi_pfc:
+        if not c["ada"]:
+            c["ada"] = next((x for x in baru if padat(x) == padat(c["nama"])), None)
+            baru.append(c["nama"])
 
 
 @rute.post("/<b>/model")
@@ -67,6 +96,18 @@ def model(b):
         return tampil(B)
 
 
+def komponen_sah(c: dict, lokasi: str, boleh_tanpa_dev: bool = False) -> list:
+    """Periksa satu komponen isian pengguna -> [nama, pcs, dev]. lokasi = awalan pesan kesalahan."""
+    nama, pcs, dev = teks(c.get("nama")), str(c.get("pcs", "")), c.get("dev") or None
+    if kosong(nama) or len(nama) > 100:
+        raise Salah(f"{lokasi}: isi nama komponen, paling panjang 100 huruf.")
+    if not re.fullmatch(r"[1-9]\d?", pcs):
+        raise Salah(f"{lokasi} ({nama}): pcs harus angka bulat 1 sampai 99.")
+    if dev not in DEV and (dev or not boleh_tanpa_dev):
+        raise Salah(f"{lokasi} ({nama}): pilih Dev OKC, Laser, atau Manual.")
+    return [nama, int(pcs), dev]
+
+
 def _susun_komponen(kiriman: list, semula: list, ie: list | None) -> tuple[list, list | None]:
     """Daftar komponen yang disunting pengguna -> (komp, ie).
 
@@ -79,16 +120,10 @@ def _susun_komponen(kiriman: list, semula: list, ie: list | None) -> tuple[list,
     for n, c in enumerate(kiriman, 1):
         if not isinstance(c, dict):
             abort(400)
-        nama, pcs, dev, asal = teks(c.get("nama")), str(c.get("pcs", "")), c.get("dev") or None, c.get("asal")
+        asal = c.get("asal")
         if type(asal) is not int or not 0 <= asal < len(semula):
             asal = None
-        if not nama or len(nama) > 100:
-            raise Salah(f"Baris {n}: isi nama komponen, paling panjang 100 huruf.")
-        if not re.fullmatch(r"[1-9]\d?", pcs):
-            raise Salah(f"Baris {n} ({nama}): pcs harus angka bulat 1 sampai 99.")
-        if dev not in DEV and (dev or asal is None or semula[asal][2]):
-            raise Salah(f"Baris {n} ({nama}): pilih Dev OKC, Laser, atau Manual.")
-        komp.append([nama, int(pcs), dev])
+        komp.append(komponen_sah(c, f"Baris {n}", asal is not None and not semula[asal][2]))
         ie_baru.append(ie[asal] if ie and asal is not None else None)
     return komp, ie_baru if any(ie_baru) else None
 

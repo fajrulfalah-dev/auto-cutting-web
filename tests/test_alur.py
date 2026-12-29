@@ -2,19 +2,23 @@
 
 import datetime as dt
 import io
+import json
 import os
 import pathlib
 import zipfile
 
 import openpyxl
 import pytest
+from lxml import etree
 
 import contoh
 from auto_cutting.konfigurasi import Konfigurasi
 from auto_cutting.pembaca import baca_file, baca_pfc
 from auto_cutting.pembaca.pfc import _singkatan
 from auto_cutting.pembersihan import bersihkan_daily
+from auto_cutting.penyimpanan import nama_bebas
 from auto_cutting.report import Report
+from auto_cutting.report.lembar_xml import geser_rumus
 from auto_cutting.web import buat_aplikasi
 from contoh import BULAN
 
@@ -262,6 +266,36 @@ def test_pfc_kotak_tanpa_tabel_daftar(tmp_path, opsi):
     ]
 
 
+@pytest.mark.parametrize(
+    "nomor, geser",
+    [
+        (["1", "2", "3", "4", "5", "6"], 0),
+        (["1", "2", None, "4", "5", "6"], 0),
+        (["1", "2", None, None, None, None], 0),
+        (["1", "2", "1", "1", "1", "5"], 0),
+        (["1", None, "3", "4", "5", "6"], 0),
+        (["1", "2", "3 Vamp", "4", "5", "6"], 0),
+        (["1", "2", "3", "4", "5", "6"], 6),
+    ],
+)
+def test_pfc_nomor_tabel_tidak_urut(tmp_path, nomor, geser):
+    """Satu nomor yang tidak terbaca tidak boleh membuang sisa tabelnya."""
+    terlewat = []
+    hasil = baca_pfc(contoh.pfc_nomor_kacau(tmp_path / "pfc.pdf", nomor, geser), terlewat)
+    dev = ["OKC", "Manual", "OKC", "Laser", "Manual", "OKC"]
+    harap = [(nama, pcs, d) for (nama, pcs, _), d in zip(contoh.TABEL, dev)] + [("Eyestay", 2, "OKC")]
+    assert [x[:3] for x in hasil] == harap
+    assert all(x[3].count("SideArm") == 1 for x in hasil)
+    assert terlewat == []
+
+
+def test_pfc_nomor_terlewat_diberitahukan(tmp_path, monkeypatch):
+    monkeypatch.setattr(contoh, "TABEL", contoh.TABEL[:4])
+    terlewat = []
+    baca_pfc(contoh.pfc_nomor_kacau(tmp_path / "pfc.pdf", ["1", "2", "3", "4"]), terlewat)
+    assert terlewat == [5, 6]
+
+
 def test_pfc(berkas):
     assert [(nama, pcs, dev) for nama, pcs, dev, _ in baca_pfc(berkas["pfc"])] == [
         ("Toe Cap", 2, "Laser"),
@@ -369,6 +403,249 @@ def test_ubah_komponen_tersimpan(selesai):
         assert ie[LEBAR, c["nama"]] == lama[LEBAR, c["nama"]]
 
 
+def _tanya_ulang(k, nama):
+    """Hapus jawaban kamus supaya namanya ditanyakan lagi."""
+    for r in k.c.get("/api/kamus").get_json()["nama"]:
+        if r["nama"] == nama:
+            k.post("/api/kamus/hapus", id=r["id"])
+    return next(v for v in k.lihat()["tanya"] if v["nama"] == nama)
+
+
+def _tambah(k, v, status=200, **komponen):
+    j = {x: v[x] for x in ("jenis", "model", "nama")}
+    return k.post(f"{API}/nama", status, jawaban=[dict(j, aksi="tambah", komponen=komponen)])
+
+
+def test_tambah_komponen_model_baru(selesai):
+    v = _tanya_ulang(selesai, "Quater")
+    for salah in (dict(dev=""), dict(pcs=0), dict(nama=" "), dict(nama="quarter"), dict(nama="A; B")):
+        _tambah(selesai, v, 400, **(dict(nama="Quarter RF", pcs=2, dev="Laser") | salah))
+    d = _tambah(selesai, v, nama="Quarter RF", pcs="2", dev="Laser")
+    assert d["tanya"] == []
+    assert _komponen(selesai, SAMBA)[-1] == dict(nama="Quarter RF", pcs=2, dev="Laser")
+    kamus = selesai.c.get("/api/kamus").get_json()
+    assert kamus["tambahan"] == []
+    assert [r["padanan"] for r in kamus["nama"] if r["nama"] == "Quater"] == ["Quarter RF"]
+
+
+def test_lengkapi_komponen_dari_pfc(app, berkas, tmp_path):
+    """Daftar di report acuan kurang lengkap: ditambah dari PFC, yang sudah ada tidak berubah."""
+    k, blok = Klien(app), "RUNFALCON 6 M"
+    baris = [(blok, "QUARTER", 5), (blok, "LINING KAIN", 5)]
+    for f in (berkas["lpd"], berkas["report"], _daily_a(tmp_path / "d.xlsx", *baris)):
+        k.unggah(f)
+    for m in (SAMBA, LEBAR):
+        k.post(f"{API}/model", model=m, aksi="lewati")
+    quarter, lining = k.lihat()["tanya"]
+
+    def cek(model, status=200):
+        isi = io.BytesIO(pathlib.Path(berkas["pfc"]).read_bytes())
+        data = dict(file=(isi, "pfc.pdf"), model=model, daily="QUARTER")
+        r = k.c.post(f"{API}/pfc", headers=HEADER, data=data)
+        assert r.status_code == status
+        return {c["nama"]: c for c in r.get_json().get("komp", [])}
+
+    cek("TIDAK ADA", 400)
+    komp = cek(blok)
+    assert [c["ada"] for c in komp.values()] == [None] * 3
+    assert [n for n, c in komp.items() if c["cocok"]] == ["Quarter"]
+
+    j = dict({x: quarter[x] for x in ("jenis", "model", "nama")}, aksi="lengkapi")
+    kirim = [{x: komp[n][x] for x in ("nama", "pcs", "dev")} for n in ("Quarter", "Lining")]
+    for salah in ([], "x", [kirim[0], dict(kirim[1], dev="")], [kirim[0]] * 2, [dict(kirim[0], nama="Vamp")]):
+        k.post(f"{API}/nama", 400, jawaban=[dict(j, komponen=salah)])
+    assert k.c.get("/api/kamus").get_json()["tambahan"] == []  # yang gagal tidak tersimpan sebagian
+    d = k.post(f"{API}/nama", jawaban=[dict(j, komponen=kirim)])
+    # Quarter cocok sendiri; yang lain tinggal dipilih dari daftar yang sudah lengkap
+    assert [v["nama"] for v in d["tanya"]] == ["LINING KAIN"]
+    assert d["tanya"][0]["daftar"] == ["Vamp", "Tongue", "Heel Lat", "Heel Med", "Quarter", "Lining"]
+    assert {n: c["ada"] for n, c in cek(blok).items()} == {
+        "Toe Cap": None,
+        "Quarter": "Quarter",
+        "Lining": "Lining",
+    }
+    k.post(f"{API}/nama", jawaban=[dict(lining, aksi="ok", padanan=["Lining"])])
+    k.post(f"{API}/proses")
+    ws = openpyxl.load_workbook(io.BytesIO(k.unduh("report")))["November"]
+    dev, actual = _tanda(ws, "EFG"), _tanda(ws, "KLM")
+    assert (dev[blok, "Quarter"], actual[blok, "Quarter"]) == ("OKC", "OKC")
+    assert (dev[blok, "Vamp"], dev[blok, "Lining"], actual[blok, "Lining"]) == ("OKC", "Manual", "OKC")
+
+
+@pytest.fixture
+def ada_olay(app, berkas, tmp_path):
+    """Daily memuat komponen yang belum terdaftar di model yang sudah ada di report acuan."""
+    k = Klien(app)
+    wb = openpyxl.load_workbook(berkas["report"])
+    ws = wb["Oktober"]
+    ws["V12"] = "=SUM(D6:D9)+D13+'Data Cutting'!H10+Summary!D5"
+    ws.merge_cells("V13:W14")
+    grafik = contoh.BarChart()
+    grafik.add_data(contoh.Reference(ws, min_col=4, min_row=6, max_row=9))
+    ws.add_chart(grafik, "X12")
+    ws["D12"].comment = openpyxl.comments.Comment("catatan", "uji")
+    wb.save(tmp_path / "report.xlsx")
+    contoh._lengkapi_shared_strings(tmp_path / "report.xlsx")
+    daily = openpyxl.Workbook()
+    daily.active.title = "COM LAS 1"
+    isi = [("RUNFALCON 6 M", "HEELCAP OLAY", 5), ("RUNFALCON 6 M", "HCO", 5)]
+    contoh._tabel(daily.active, "DAILY COMELZ", dt.datetime(2026, 11, 2), isi)
+    daily.save(tmp_path / "daily.xlsx")
+    for f in (berkas["lpd"], tmp_path / "report.xlsx", tmp_path / "daily.xlsx"):
+        assert "galat" not in k.unggah(f)
+    for m in (SAMBA, LEBAR):
+        k.post(f"{API}/model", model=m, aksi="lewati")
+    return k
+
+
+def test_tambah_komponen_model_di_report(ada_olay, tmp_path):
+    k, blok = ada_olay, "RUNFALCON 6 M"
+    olay, hco = k.lihat()["tanya"]
+    d = _tambah(k, olay, nama="Heelcap Overlay", pcs=2, dev="Laser")
+    assert [v["nama"] for v in d["tanya"]] == ["HCO"] and "Heelcap Overlay" in d["tanya"][0]["daftar"]
+    assert k.c.get("/api/kamus").get_json()["nama"] == []  # cocok sendiri, tidak perlu kamus
+    assert _tambah(k, hco, nama="Heel Counter", pcs=4, dev="OKC")["tanya"] == []
+    k.post(f"{API}/proses")
+
+    isi = k.unduh("report")
+    ws = openpyxl.load_workbook(io.BytesIO(isi))["November"]
+    assert [ws[f"C{n}"].value for n in range(6, 12)][-2:] == ["Heelcap Overlay", "Heel Counter"]
+    assert [ws[f"B{n}"].value for n in (10, 11, 12, 15, 18)] == [
+        5,
+        6,
+        blok,
+        "RUNFALCON 6 M WIDE",
+        "GAZELLE U",
+    ]
+    dev, ie, actual = (_tanda(ws, x) for x in ("EFG", "HIJ", "KLM"))
+    assert (dev[blok, "Heelcap Overlay"], dev[blok, "Heel Counter"]) == ("Laser", "OKC")
+    assert ie[blok, "Heelcap Overlay"] == "" and actual[blok, "Heelcap Overlay"] == "OKC"
+    assert ws["D12"].value == "=SUM(D6:D11)" and "SUMPRODUCT" in ws["Q12"].value
+    assert ws["D18"].value == "=SUM(D16:D17)" and ws["O18"].value == "=B18"
+    # yang ada di bawah sisipan ikut turun dua baris
+    assert ws["V14"].value == "=SUM(D6:D9)+D15+'Data Cutting'!H10+Summary!D5"
+    assert {"B12:C12", "B15:C15", "B18:C18", "V15:W16"} == {str(r) for r in ws.merged_cells.ranges}
+    assert ws._charts[0].anchor._from.row == 13
+    assert ws["D14"].comment.text == "catatan"
+    assert any(str(c.sqref) == "E6:M18" for c in ws.conditional_formatting)
+
+    hasil = openpyxl.load_workbook(io.BytesIO(isi), data_only=True)
+    assert [hasil["November"][f"{x}12"].value for x in "PQRS"] == [14, 10, 2, 6]
+    dc = {r[1].value: r for r in hasil["Data Cutting"].iter_rows(min_row=6)}
+    assert [c.value for c in dc[blok][3:7]] == [14, 10, 2, 6]
+    rumus = openpyxl.load_workbook(io.BytesIO(isi))["Data Cutting"]
+    assert rumus["D6"].value == "=November!P12" and rumus["D7"].value == "=November!P15"
+    assert "Rumus diperbaiki" not in {w[0] for w in k.lihat()["hasil"]["warn"] if blok + " tidak" in w[1]}
+
+    # hasil bulan ini jadi acuan bulan depan: komponennya sudah ada, tidak ditambah lagi
+    (tmp_path / "hasil.xlsx").write_bytes(isi)
+    assert [c["nama"] for c in Report(tmp_path / "hasil.xlsx").blok[blok]["komp"]][-1] == "Heel Counter"
+
+    d = k.post("/api/kamus/hapus", model=blok, komponen="Heel Counter")
+    assert [x["nama"] for x in d["tambahan"]] == ["Heelcap Overlay"]
+    d = k.lihat()
+    assert [v["nama"] for v in d["tanya"]] == ["HCO"] and d["hasil"]["usang"] is True
+
+
+def _daily_a(path, *baris):
+    wb = openpyxl.Workbook()
+    wb.active.title = "COM LAS 1"
+    contoh._tabel(wb.active, "DAILY COMELZ", dt.datetime(2026, 11, 2), baris)
+    wb.save(path)
+    return path
+
+
+def test_kartu_nama_menyebut_model_daily(app, berkas, tmp_path):
+    """Model yang memakai blok model lain: kartu menyebut model aslinya dan sebabnya."""
+    k = Klien(app)
+    baris = [("DURAMO 11 W", "Mudguard", 5), ("SEPATU X", "Welt", 5), ("RUNFALCON 6 M WIDE", "Zipper", 5)]
+    for f in (berkas["lpd"], berkas["report"], _daily_a(tmp_path / "d.xlsx", *baris)):
+        k.unggah(f)
+    s = app.extensions["auto_cutting"].simpanan
+    s.tambah_kamus([dict(jenis="MODEL DAILY", model="", nama="SEPATU X", padanan="RUNFALCON 6 M", ok="OK")])
+    v = {x["nama"]: x for x in k.lihat()["tanya"]}
+    assert (v["Mudguard"]["model"], v["Mudguard"]["model_daily"]) == ("RUNFALCON 6 M", "DURAMO 11 W")
+    assert "Data Cutting" in v["Mudguard"]["sebab"]
+    assert v["Welt"]["model_daily"] == "SEPATU X" and "Kamus nama" in v["Welt"]["sebab"]
+    assert v["Zipper"]["sebab"] == ""
+
+
+def test_jawaban_versi_model_tidak_saling_menimpa(app, berkas, tmp_path):
+    """Daftar komponen versi reguler dan WIDE berbeda: tiap versi cukup dijawab sekali."""
+    k = Klien(app)
+    reguler, lebar = "RUNFALCON 6 M", "RUNFALCON 6 M WIDE"
+    baris = [
+        (lebar, "KUARTER", 5),
+        (reguler, "VQ", 5),
+        (lebar, "VQ", 5),
+        (reguler, "LIDAH", 5),
+        (lebar, "LIDAH", 5),
+    ]
+    for f in (berkas["lpd"], berkas["report"], _daily_a(tmp_path / "d.xlsx", *baris)):
+        k.unggah(f)
+    v = next(v for v in k.lihat()["tanya"] if v["nama"] == "KUARTER")
+    _tambah(k, v, nama="Kuarter", pcs=2, dev="OKC")  # hanya ada di WIDE
+    pilih = {("VQ", reguler): "Heel Lat", ("VQ", lebar): "Kuarter", ("LIDAH", reguler): "Tongue"}
+    dijawab = []
+    while tanya := k.lihat()["tanya"]:
+        v = tanya[0]
+        dijawab.append((v["nama"], v["model"]))
+        assert len(dijawab) == len(set(dijawab)), "ditanyakan lagi"
+        k.post(f"{API}/nama", jawaban=[dict(v, aksi="ok", padanan=[pilih[dijawab[-1]]])])
+    # LIDAH: jawaban versi reguler langsung berlaku di WIDE karena komponennya sama
+    assert sorted(dijawab) == sorted(pilih)
+    for m in (SAMBA, LEBAR):
+        k.post(f"{API}/model", model=m, aksi="lewati")
+    k.post(f"{API}/proses")
+    actual = _tanda(openpyxl.load_workbook(io.BytesIO(k.unduh("report")))["November"], "KLM")
+    assert {x for x, t in actual.items() if t == "OKC"} == {
+        (reguler, "Heel Lat"),
+        (reguler, "Tongue"),
+        (lebar, "Kuarter"),
+        (lebar, "Tongue"),
+    }
+
+
+def test_tambah_komponen_padanan_model_lain_tetap(ada_olay):
+    """Jawaban untuk versi model lain tidak boleh hilang."""
+    v = next(v for v in ada_olay.lihat()["tanya"] if v["nama"] == "HCO")
+    s = ada_olay.c.application.extensions["auto_cutting"].simpanan
+    s.tambah_kamus([dict(jenis="KOMPONEN", model=LEBAR, nama="HCO", padanan="Lidah", ok="OK")])
+    _tambah(ada_olay, v, nama="Heel Counter", pcs=2, dev="OKC")
+    assert {r["model"]: r["padanan"] for r in s.kamus()} == {LEBAR: "Lidah", v["model"]: "Heel Counter"}
+
+
+def test_tunda_dari_versi_lama_tetap_berlaku(app, ada_olay):
+    B = app.extensions["auto_cutting"].simpanan.bulan(BULAN)
+    B.s["tunda"] = ["KOMPONEN|RUNFALCON6|HCO|LM|0"]
+    B.simpan()
+    d = ada_olay.lihat()
+    assert [v["nama"] for v in d["tunda"]] == ["HCO"]
+    d = ada_olay.post(f"{API}/nama", jawaban=[dict(d["tunda"][0], aksi="ok", padanan=["Vamp"])])
+    assert d["tunda"] == [] and "HCO" not in {v["nama"] for v in d["tanya"]}
+
+
+def test_nama_komponen_bertitik_koma_tersimpan(app, ada_olay):
+    s = app.extensions["auto_cutting"].simpanan
+    s.simpan_tambahan({"RUNFALCON 6 M": [["Logo; Backer", 2, "OKC"]]})
+    v = next(v for v in ada_olay.lihat()["tanya"] if v["nama"] == "HCO")
+    d = ada_olay.post(f"{API}/nama", jawaban=[dict(v, aksi="ok", padanan=["Logo; Backer"])])
+    assert "HCO" not in {v["nama"] for v in d["tanya"]}
+
+
+@pytest.mark.parametrize(
+    "rumus, hasil",
+    [
+        ("SUM(D6:D9)+$D$10", "SUM(D6:D9)+$D$11"),
+        ("'Mei'!P10+Mei!P9+Juni!P10", "'Mei'!P11+Mei!P9+Juni!P10"),
+        ('IF(A10="A10",LOG10(B12),0)', 'IF(A11="A10",LOG10(B13),0)'),
+        ("[1]Mei!P10+Mei!A9:B12", "[1]Mei!P10+Mei!A9:B13"),
+    ],
+)
+def test_geser_rumus(rumus, hasil):
+    assert geser_rumus(rumus, 10, "Mei", True) == hasil
+
+
 def test_ubah_komponen_ditolak(selesai):
     sah = [dict(c, asal=i) for i, c in enumerate(_komponen(selesai, SAMBA))]
     for salah in (
@@ -439,37 +716,93 @@ def test_baca_ulang_menghapus_pesan_gagal_lama(app, berkas):
 
 def _isi_folder(app):
     dasar = pathlib.Path(app.extensions["auto_cutting"].simpanan.bulan(BULAN).p("file"))
-    return {p.relative_to(dasar).as_posix().rsplit("/", 1)[0]: p.read_bytes() for p in dasar.rglob("*.xlsx")}
+    return {p.relative_to(dasar).as_posix(): p.read_bytes() for p in dasar.rglob("*.xlsx")}
 
 
-def test_folder_file_dipisah(app, berkas, tmp_path):
+def test_folder_file_per_jenis(app, berkas, tmp_path):
     k = Klien(app)
     i = k.kirim(f"{API}/unggah", berkas["lpd"])["baru"][0]["id"]
-    asli = pathlib.Path(berkas["lpd"]).read_bytes()
-    assert _isi_folder(app) == {"belum_terbaca": asli}
+    asli = {n: pathlib.Path(berkas[n]).read_bytes() for n in ("lpd", "report", *"ACDEH")}
+    assert _isi_folder(app) == {"Belum terbaca/lpd.xlsx": asli["lpd"]}
     k.post(f"{API}/baca/{i}")
-    assert _isi_folder(app) == {"sudah_terbaca": asli}
+    assert _isi_folder(app) == {"LPD/lpd.xlsx": asli["lpd"]}
+    for n in ("report", *"ACDEH"):
+        k.unggah(berkas[n])
     rusak = tmp_path / "rusak.xlsx"
     rusak.write_bytes(b"bukan excel")
     assert "galat" in k.unggah(rusak)
-    assert _isi_folder(app) == {"sudah_terbaca": asli, "belum_terbaca": b"bukan excel"}
+    harap = {f"Daily/Gedung {g}/daily_{g}.xlsx": asli[g] for g in "ACDEH"}
+    harap |= {"LPD/lpd.xlsx": asli["lpd"], "Report acuan/report.xlsx": asli["report"]}
+    assert _isi_folder(app) == harap | {"Belum terbaca/rusak.xlsx": b"bukan excel"}
 
 
-def test_file_versi_lama_dipindah_saat_mulai(app, berkas):
-    """File yang dulu disimpan langsung di file/ tetap terbaca, lalu dipindah tanpa mengubah hasil."""
-    k = Klien(app)
-    k.unggah(berkas["report"])
+def test_nama_file_kembar_dan_terlarang(tmp_path):
+    (tmp_path / "LPD.xlsx").touch()
+    assert nama_bebas(str(tmp_path), "LPD.xlsx", ".xlsx") == "LPD (2).xlsx"
+    assert nama_bebas(str(tmp_path), 'a:b?"c.xlsx', ".xlsx") == "a_b__c.xlsx"
+    assert nama_bebas(str(tmp_path), "con.xlsx", ".xlsx") == "_con.xlsx"
+    assert nama_bebas(str(tmp_path), ". ..xlsx", ".xlsx") == "file.xlsx"
+    panjang = nama_bebas(str(tmp_path), "실적" * 200 + ".xlsx", ".xlsx")
+    assert panjang.startswith("실적") and len(panjang.encode()) < 200
+
+
+@pytest.mark.parametrize("folder", ["", "sudah_terbaca"])
+def test_file_versi_lama_dirapikan_saat_mulai(app, selesai, berkas, folder):
+    """File bernama acak dari versi lama dipindah ke susunan baru; hasil yang ada tidak jadi usang."""
     s = app.extensions["auto_cutting"].simpanan
     B = s.bulan(BULAN)
-    x = B.s["file"][0]
-    lama = pathlib.Path(B.p("file", x["id"] + x["ext"]))
-    pathlib.Path(B.path_asli(x)).rename(lama)
-    waktu = lama.stat().st_mtime_ns
-    assert pathlib.Path(B.path_asli(x)) == lama and k.lihat()["acuan"]
-    buat_aplikasi(Konfigurasi(data_dir=s.dir, password="uji"))
-    baru = pathlib.Path(B.path_asli(x))
-    assert baru.parent.name == "sudah_terbaca" and not lama.exists()
-    assert baru.stat().st_mtime_ns == waktu
+    harap = _isi_folder(app)
+    waktu = {}
+    for x in B.s["file"]:
+        lama = pathlib.Path(B.p("file", folder, x["id"] + x["ext"]))
+        lama.parent.mkdir(exist_ok=True)
+        pathlib.Path(B.path_asli(x)).rename(lama)
+        waktu[x["id"]] = lama.stat().st_mtime_ns
+        del x["path"]
+    B.simpan()
+    pfc = pathlib.Path(B.p("pfc"))
+    catatan = next(pfc.glob("*.json"))
+    (pfc / "pfc.pdf").rename(catatan.with_suffix(".pdf"))
+    d = json.loads(catatan.read_text(encoding="utf-8"))
+    del d["pdf"]
+    catatan.write_text(json.dumps(d), encoding="utf-8")
+    assert selesai.lihat()["hasil"]["usang"] is False
+
+    for _ in range(2):  # menyalakan ulang berkali-kali tidak mengubah apa pun lagi
+        buat_aplikasi(Konfigurasi(data_dir=s.dir, password="uji"))
+        assert _isi_folder(app) == harap
+        assert [p.name for p in pfc.glob("*.pdf")] == ["pfc.pdf"]
+    B = s.bulan(BULAN)
+    assert {x["id"]: os.stat(B.path_asli(x)).st_mtime_ns for x in B.s["file"]} == waktu
+    assert not os.path.exists(B.p("file", "sudah_terbaca"))
+    assert selesai.lihat()["hasil"]["usang"] is False
+    selesai.post(f"{API}/proses")
+
+
+def test_nama_file_yang_hilang_tidak_dipakai_lagi(app, berkas, tmp_path):
+    k = Klien(app)
+    k.unggah(berkas["A"])
+    B = app.extensions["auto_cutting"].simpanan.bulan(BULAN)
+    os.remove(B.path_asli(B.s["file"][0]))  # dihapus manual dari folder
+    k.unggah(_simpan_ulang(berkas["A"], tmp_path / "daily_A.xlsx", lambda ws: ws.cell(4, 4, 999)))
+    assert list(_isi_folder(app)) == ["Daily/Gedung A/daily_A (2).xlsx"]
+
+
+def test_file_sedang_dibuka_dipindah_belakangan(app, berkas, monkeypatch):
+    k = Klien(app)
+
+    def terkunci(asal, tujuan):
+        if str(asal).endswith(".xlsx"):
+            raise PermissionError("sedang dipakai")
+        ganti(asal, tujuan)
+
+    ganti = os.replace
+    monkeypatch.setattr(os, "replace", terkunci)
+    k.unggah(berkas["A"])
+    assert list(_isi_folder(app)) == ["Belum terbaca/daily_A.xlsx"]
+    monkeypatch.undo()
+    app.extensions["auto_cutting"].simpanan.rapikan_file()
+    assert list(_isi_folder(app)) == ["Daily/Gedung A/daily_A.xlsx"]
 
 
 def _simpan_ulang(asal, tujuan, ubah=None):
@@ -521,6 +854,9 @@ def test_pfc_sama_disimpan_sekali(app, berkas):
     assert len(token) == 1
     folder = pathlib.Path(app.extensions["auto_cutting"].simpanan.bulan(BULAN).p("pfc"))
     assert len(list(folder.glob("*.pdf"))) == 1
+    # salinan di server terenkripsi: unggah ulang tetap terbaca
+    next(folder.glob("*.pdf")).write_bytes(b"terenkripsi")
+    assert k.kirim(f"{API}/pfc", berkas["pfc"])["token"] in token
 
 
 def test_hapus_banyak(app, berkas, monkeypatch):
@@ -555,10 +891,83 @@ def test_report_asli_dan_grafik_utuh(app, selesai, berkas):
     assert pathlib.Path(B.path_asli(x)).read_bytes() == asli
 
     lama, baru = (zipfile.ZipFile(io.BytesIO(b)) for b in (asli, selesai.unduh("report")))
-    bagian = [n for n in lama.namelist() if "chart" in n or "drawing" in n or n.endswith("styles.xml")]
+    bagian = [n for n in lama.namelist() if "chart" in n or "drawing" in n or "theme" in n]
     assert len(bagian) >= 4
     for n in bagian:
         assert baru.read(n) == lama.read(n)
+    # gaya lama utuh; hanya boleh ada tambahan di belakangnya
+    gaya = [etree.fromstring(z.read("xl/styles.xml")) for z in (lama, baru)]
+    for a, b in zip(*gaya, strict=True):
+        assert [etree.tostring(x) for x in a] == [etree.tostring(x) for x in b][: len(a)]
+
+
+def _hijau(path):
+    ws = openpyxl.load_workbook(path)["Data Cutting"]
+    sel = [c for r in ws.iter_rows(min_row=6) for c in r]
+    return {ws[f"B{c.row}"].value for c in sel if c.fill.fgColor.rgb == contoh.HIJAU_MUDA.fgColor.rgb}
+
+
+def _report_bulan(acuan, bulan, qty, tujuan):
+    """Buat report dari acuan dengan model LPD `qty`, tanpa daily."""
+    R = Report(acuan)
+    R.ganti_bulan(bulan)
+    R.isi_lpd({m: m for m in qty if m in R.baris}, qty, {})
+    R.hitung()
+    R.simpan(tujuan)
+    return tujuan
+
+
+def test_hijau_hanya_model_baru_bulan_ini(berkas, tmp_path):
+    lama = {"RUNFALCON 6 M": 10, "DURAMO 11 W": 5}
+    nov = _report_bulan(
+        berkas["report"], "2026-11", {**lama, "BARU A": 1, "BARU B": 1}, tmp_path / "nov.xlsx"
+    )
+    assert _hijau(nov) == {"BARU A", "BARU B"}
+    # acuan bulan yang sama (hasil yang disunting lalu diunggah lagi): masih model baru
+    assert _hijau(_report_bulan(nov, "2026-11", {**lama, "BARU A": 1}, tmp_path / "u.xlsx")) == {"BARU A"}
+    # bulan depan, BARU B tidak jalan
+    des = _report_bulan(nov, "2026-12", {**lama, "BARU A": 1, "BARU C": 1}, tmp_path / "des.xlsx")
+    assert _hijau(des) == {"BARU C"}
+    ws = openpyxl.load_workbook(des)["Data Cutting"]
+    merah = {r[1].value for r in ws.iter_rows(min_row=6) if r[1].fill.fgColor.rgb == "FFFF0000"}
+    assert "BARU B" in merah and "BARU A" not in merah
+    # sebulan tanpa model baru, bulan sesudahnya tetap bisa hijau
+    jan = _report_bulan(des, "2027-01", lama, tmp_path / "jan.xlsx")
+    assert _hijau(jan) == set()
+    assert _hijau(_report_bulan(jan, "2027-02", {**lama, "BARU D": 1}, tmp_path / "feb.xlsx")) == {"BARU D"}
+
+
+def test_acuan_terenkripsi_di_server(app, selesai):
+    """Salinan report acuan dienkripsi DRM setelah diunggah: pesannya jelas, bukan kesalahan server."""
+    B = app.extensions["auto_cutting"].simpanan.bulan(BULAN)
+    x = next(x for x in B.s["file"] if x["jenis"] == "REPORT")
+    pathlib.Path(B.path_asli(x)).write_bytes(b"terenkripsi")
+    pesan = selesai.post(f"{API}/proses", status=400)["pesan"]
+    assert "report.xlsx" in pesan and "unggah lagi" in pesan
+
+
+def test_report_hasil_sedang_dibuka(selesai, monkeypatch):
+    def terkunci(self, path):
+        raise PermissionError(13, "dipakai", path)
+
+    monkeypatch.setattr(Report, "simpan", terkunci)
+    assert "Tutup" in selesai.post(f"{API}/proses", status=400)["pesan"]
+
+
+def test_tambah_komponen_ada_baris_kosong_sebelum_total(berkas, tmp_path):
+    wb = openpyxl.load_workbook(berkas["report"])
+    ws = wb["Oktober"]
+    for n in (9, 8):  # kosongkan dua komponen terakhir, barisnya hilang dari XML
+        for kolom in range(1, 23):
+            ws._cells.pop((n, kolom), None)
+    wb.save(tmp_path / "r.xlsx")
+    contoh._lengkapi_shared_strings(tmp_path / "r.xlsx")
+    R = Report(tmp_path / "r.xlsx")
+    R.tambah_komponen("RUNFALCON 6 M", "Quarter", 2, "OKC")
+    R.hitung()
+    R.simpan(tmp_path / "h.xlsx")
+    komp = Report(tmp_path / "h.xlsx").blok["RUNFALCON 6 M"]["komp"]
+    assert [(c["nama"], c["dev"]) for c in komp] == [("Vamp", "OKC"), ("Tongue", "Laser"), ("Quarter", "OKC")]
 
 
 def test_hasil_ditandai_usang_kalau_input_berubah(app, selesai):

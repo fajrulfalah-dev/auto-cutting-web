@@ -47,6 +47,7 @@ let modelPilih = null; // model terpilih di langkah Model baru
 let caraIsi = "pfc"; // pfc | samakan | beda
 let pratinjau = null; // hasil baca PFC yang belum disimpan
 let ubahan = null; // komponen model tersimpan yang sedang disunting {semula, komp}
+let pfcNama = null; // PFC yang dibandingkan di langkah Nama {kartu, nama, komp}
 let saringNama = ""; // "" | saran | tanpa
 
 /* ===================== server ===================== */
@@ -650,6 +651,7 @@ function htmlIsiModel() {
   if (pratinjau) {
     const lain = D.butuh.filter((y) => y != x);
     return `${judul(x, "")}<div class="baris jarak"><h3 class="putus">${esc(pratinjau.nama)}</h3><span class="kecil redup">Cocokkan dengan PDF-nya. Yang salah bisa langsung diubah atau dihapus.</span></div>
+      ${pesanTerlewat(pratinjau)}
       <div class="tumpuk" id="sunting"></div>
       ${lain.length ? `<div class="tumpuk" style="gap:8px" role="group" aria-label="Model lain yang memakai PFC ini"><h3>Model lain yang memakai PFC ini</h3><div class="pilihan">${lain.map((y) => `<label><input type="checkbox" name="ikut" value="${esc(y.model)}">${esc(y.model)}</label>`).join("")}</div></div>` : ""}
       <div class="baris"><button class="u" id="simpanpfc">Simpan komponen</button><button id="ulangpfc">Kembalikan seperti di PFC</button><button id="gantipfc">Pakai PDF lain</button></div>`;
@@ -738,12 +740,44 @@ function kartuNama(v, id) {
   const urut = [...v.daftar.filter((x) => s.includes(x)), ...v.daftar.filter((x) => !s.includes(x))];
   return `<article class="panel tanya" data-id="${id}" data-saran="${s.length ? "saran" : "tanpa"}">
     <div class="tumpuk" style="align-content:start;gap:10px"><div><p class="kecil redup">Tertulis di daily</p><h2 class="putus">${esc(v.nama)}</h2>
-      <p>${v.model ? `Komponen di model ${esc(v.model)}` : "Nama model"}</p></div><p class="kecil redup asal putus">${esc(v.contoh)}</p></div>
-    <div class="tumpuk" style="gap:12px;align-content:start"><div class="baris jarak"><h3>${s.length ? "Apakah ini maksudnya?" : "Pilih yang dimaksud"}</h3>
+      <p>${v.model ? `Model di daily: <b>${esc(v.model_daily)}</b><br>Dicocokkan ke komponen ${esc(v.model)}` : "Nama model"}</p></div>${v.sebab ? pesan(`${esc(v.sebab)} Kalau modelnya salah, betulkan itu dulu.`) : ""}<p class="kecil redup asal putus">${esc(v.contoh)}</p></div>
+    <div class="tumpuk pilihnama" style="gap:12px;align-content:start"><div class="baris jarak"><h3>${s.length ? "Apakah ini maksudnya?" : "Pilih yang dimaksud"}</h3>
       ${urut.length > 8 ? `<input type="search" placeholder="Cari pilihan" aria-label="Cari pilihan" style="width:180px">` : ""}</div>
       <div class="pilihan">${urut.map((x) => `<label ${cari(x)}><input type="checkbox" value="${esc(x)}" ${s.includes(x) ? "checked" : ""}>${esc(x)}</label>`).join("")}</div>
-      <div class="baris"><button class="u" data-a="ok">Simpan</button><button data-a="nanti">Nanti</button><button class="t" data-a="abaikan">${v.model ? "Bukan komponen report, abaikan" : "Abaikan model ini"}</button></div></div></article>`;
+      <div class="baris"><button class="u" data-a="ok">Simpan</button><button data-a="nanti">Nanti</button>${v.model ? `<button data-pfc>Cek dari PFC</button><input type="file" accept=".pdf" data-filepfc hidden><button data-buka>Tambah komponen baru</button>` : ""}<button class="t" data-a="abaikan">${v.model ? "Bukan komponen report, abaikan" : "Abaikan model ini"}</button></div></div>
+    ${v.model ? htmlTambahKomponen(v) : ""}${pfcNama?.kartu == kunciKartu(v) ? htmlPfcNama(v) : ""}</article>`;
 }
+const kunciKartu = (v) => [D.bulan, v.model, v.nama].join("|");
+
+/** Peringatan kalau ada nomor komponen di PFC yang tidak terbaca. */
+const pesanTerlewat = (p) => (p.terlewat.length ? pesan(`Komponen nomor ${p.terlewat.join(", ")} di PFC ini tidak terbaca. Cek di PDF-nya, lalu tambahkan sendiri.`) : "");
+
+/** Isi PFC dibandingkan dengan daftar komponen model. Yang sudah ada hanya ditampilkan, tidak diubah. */
+function htmlPfcNama(v) {
+  const kurang = pfcNama.komp.map((c, i) => ({ ...c, i })).filter((c) => !c.ada);
+  const ada = pfcNama.komp.filter((c) => c.ada);
+  const dev = (c) => ["", "OKC", "Laser", "Manual"].map((d) => `<option value="${d}" ${d == (c.dev || "") ? "selected" : ""}>${d || "Pilih"}</option>`).join("");
+  return `<section class="tumpuk daftarpfc" style="gap:12px">
+    <div><h3>${kurang.length ? `${kurang.length} komponen PFC belum ada di ${esc(v.model)}` : `Semua komponen PFC sudah ada di ${esc(v.model)}`}</h3>
+      <p class="kecil redup putus">${esc(pfcNama.nama)}. Pastikan PFC ini memang untuk model tersebut. Komponen yang sudah ada tidak diubah.</p></div>
+    ${pesanTerlewat(pfcNama)}
+    ${kurang.length ? `<div class="gulir"><table class="daftar sunting"><thead><tr><th></th><th>Komponen</th><th>Pcs</th><th>Dev</th><th>Mesin di PFC</th></tr></thead><tbody>${kurang
+      .map((c) => `<tr data-i="${c.i}"><td><input type="checkbox" ${c.cocok || !c.mirip ? "checked" : ""} aria-label="Tambahkan ${esc(c.nama)}"></td>
+        <td>${esc(c.nama)}${c.mirip ? `<br><span class="kecil redup">Mirip dengan ${esc(c.mirip)}. Centang kalau memang berbeda.</span>` : ""}</td>
+        <td><input type="number" data-k="pcs" value="${esc(c.pcs)}" min="1" max="99" aria-label="Pcs ${esc(c.nama)}"></td>
+        <td><select data-k="dev" aria-label="Dev ${esc(c.nama)}">${dev(c)}</select></td><td class="kecil redup">${esc(c.mesin || "tidak ada tabel mesin")}</td></tr>`)
+      .join("")}</tbody></table></div>` : ""}
+    ${ada.length ? `<details><summary>${ikon("kanan", 16)}Sudah ada <span class="cap">${ada.length}</span></summary><ul>${ada.map((c) => `<li>${esc(c.nama)}${c.ada == c.nama ? "" : ` <span class="kecil redup">di daftar: ${esc(c.ada)}</span>`}</li>`).join("")}</ul></details>` : ""}
+    <div class="baris">${kurang.length ? `<button class="u" data-lengkapi></button>` : ""}<button data-tutuppfc>${kurang.length ? "Batal" : "Tutup"}</button></div></section>`;
+}
+
+/** Isian komponen yang belum terdaftar di modelnya, dibuka lewat tombol Tambah komponen baru. */
+const htmlTambahKomponen = (v) => `<form class="tumpuk tambahkomp" style="gap:12px;align-content:start" hidden>
+    <div><h3>Tambah komponen ke ${esc(v.model)}</h3><p class="kecil redup">Pakai kalau komponen ini memang belum ada di daftar. Berlaku juga untuk bulan berikutnya.</p></div>
+    <label>Nama komponen<input type="text" name="nama" value="${esc(v.nama)}" maxlength="100" required></label>
+    <div class="baris"><label>Pcs<input type="number" name="pcs" value="2" min="1" max="99" required></label>
+      <label>Projection (Dev)<select name="dev" required><option value="">Pilih mesin</option><option>OKC</option><option>Laser</option><option>Manual</option></select></label></div>
+    <div class="baris"><button class="u">Tambahkan</button><button type="button" data-tutup>Batal</button></div></form>`;
 
 function htmlNama() {
   const judul = "Nama belum dikenal";
@@ -771,7 +805,7 @@ function pasangNama() {
   $$(".tanya").forEach((k) => {
     const id = k.dataset.id;
     const v = id[0] == "t" ? D.tunda[+id.slice(1)] : D.tanya[+id];
-    const terpilih = () => $$("input:checked", k).map((x) => x.value);
+    const terpilih = () => $$(".pilihan input:checked", k).map((x) => x.value);
     const ok = $("[data-a=ok]", k);
     const hitung = () => {
       const n = terpilih().length;
@@ -782,6 +816,28 @@ function pasangNama() {
     hitung();
     if ($("[type=search]", k)) pasangCari($("[type=search]", k), $$(".pilihan label", k));
     $$("[data-a]", k).forEach((b) => (b.onclick = () => simpan([jawab(v, { aksi: b.dataset.a, padanan: terpilih() })], b)));
+
+    const form = $(".tambahkomp", k);
+    if (!form) return;
+    pasangPfcNama(k, v, (komponen, tombol) =>
+      jalan(async () => {
+        D = await apiBulan("/nama", { data: { jawaban: [jawab(v, { aksi: "lengkapi", komponen })] } });
+        pfcNama = null;
+        const masih = [...D.tanya, ...D.tunda].some((x) => kunciKartu(x) == kunciKartu(v));
+        kabar(`${komponen.length} komponen ditambahkan ke ${v.model}.${masih ? ` Sekarang pilih yang dimaksud ${v.nama}.` : ""}`);
+      }, tombol),
+    );
+    const buka = (ya) => {
+      form.hidden = !ya;
+      $(".pilihnama", k).hidden = ya;
+      (ya ? form.elements.nama : $("[data-buka]", k)).focus();
+    };
+    $("[data-buka]", k).onclick = () => buka(true);
+    $("[data-tutup]", k).onclick = () => buka(false);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      simpan([jawab(v, { aksi: "tambah", ...komponenBaru(form) })], $("button.u", form));
+    };
   });
 
   const saring = () => {
@@ -800,6 +856,57 @@ function pasangNama() {
   if (terima)
     terima.onclick = () => simpan(D.tanya.filter((v) => v.saran).map((v) => jawab(v, { aksi: "ok", padanan: daftarSaran(v) })), terima);
 }
+
+/** Tombol Cek dari PFC dan daftar hasil perbandingannya di satu kartu. */
+function pasangPfcNama(k, v, lengkapi) {
+  const isian = $("[data-filepfc]", k);
+  const tombol = $("[data-pfc]", k);
+  tombol.onclick = () => isian.click();
+  isian.onchange = () => {
+    const [f] = isian.files;
+    isian.value = "";
+    if (!f) return;
+    const isi = new FormData();
+    isi.append("file", f);
+    isi.append("model", v.model);
+    isi.append("daily", v.nama);
+    jalan(async () => {
+      const { nama, komp, terlewat } = await apiBulan("/pfc", { method: "POST", body: isi });
+      pfcNama = { kartu: kunciKartu(v), nama, komp, terlewat };
+    }, tombol);
+  };
+  const kotak = $(".daftarpfc", k);
+  if (!kotak) return;
+  $(".pilihnama", k).hidden = true;
+  const dipilih = () => $$("tbody tr", kotak).filter((tr) => $("[type=checkbox]", tr).checked);
+  const simpan = $("[data-lengkapi]", kotak);
+  const hitung = () => {
+    if (!simpan) return;
+    const n = dipilih().length;
+    simpan.disabled = !n;
+    simpan.textContent = n ? `Tambahkan ${n} komponen` : "Tambahkan";
+  };
+  kotak.onchange = (e) => {
+    const tr = e.target.closest("tr");
+    const c = tr && pfcNama.komp[+tr.dataset.i];
+    if (c && e.target.dataset.k) c[e.target.dataset.k] = e.target.value;
+    hitung();
+  };
+  hitung();
+  if (simpan)
+    simpan.onclick = () =>
+      lengkapi(
+        dipilih().map((tr) => ({ nama: pfcNama.komp[+tr.dataset.i].nama, pcs: $("[data-k=pcs]", tr).value, dev: $("[data-k=dev]", tr).value })),
+        simpan,
+      );
+  $("[data-tutuppfc]", kotak).onclick = () => {
+    pfcNama = null;
+    gambar();
+  };
+}
+
+/* `nama` di jawaban adalah nama di daily, jadi nama komponennya dikirim terpisah. */
+const komponenBaru = (form) => ({ komponen: Object.fromEntries(new FormData(form)) });
 
 /* ===================== 4. report ===================== */
 function htmlReport() {
@@ -896,6 +1003,10 @@ function htmlKamus() {
     ${K.nama.length ? `<div class="gulir"><table class="daftar" id="tabelnama"><thead><tr><th>Nama di file</th><th>Artinya</th><th>Berlaku di model</th><th></th></tr></thead><tbody>${K.nama
       .map((r) => `<tr ${cari(r.nama, r.padanan, berlaku(r))}><td>${esc(r.nama)}</td><td>${r.ok == "OK" ? esc(r.padanan) : '<span class="cap">diabaikan</span>'}</td><td>${esc(berlaku(r))}</td><td class="aksi"><button class="t" data-idnama="${esc(r.id)}">Hapus</button></td></tr>`)
       .join("")}</tbody></table><p class="kosong" id="takada" hidden>Tidak ada yang cocok.</p></div>` : '<p class="kosong">Belum ada. Terisi sendiri saat Anda menjawab di langkah Nama.</p>'}</section>
+  ${K.tambahan.length ? `<section class="panel tumpuk"><div><h2>${K.tambahan.length} komponen tambahan</h2><p class="redup">Ditambahkan ke model yang sudah ada di report.</p></div>
+    <div class="gulir"><table class="daftar"><thead><tr><th>Model</th><th>Komponen</th><th class="n">Pcs</th><th>Dev</th><th></th></tr></thead><tbody>${K.tambahan
+      .map((r, i) => `<tr><td>${esc(r.model)}</td><td>${esc(r.nama)}</td><td class="n">${r.pcs}</td><td><span class="cap ${r.dev}">${r.dev}</span></td><td class="aksi"><button class="t" data-hapuskomp="${i}">Hapus</button></td></tr>`)
+      .join("")}</tbody></table></div></section>` : ""}
   <section class="panel tumpuk"><h2>${K.model.length} model yang komponennya diisi lewat aplikasi</h2>
     ${K.model.length ? `<div class="gulir"><table class="daftar"><thead><tr><th>Model</th><th>Sumber</th><th class="n">Komponen</th><th></th></tr></thead><tbody>${K.model
       .map((r) => `<tr><td>${esc(r.model)}</td><td>${esc(r.sumber)}</td><td class="n">${r.jumlah}</td><td class="aksi"><button class="t" data-hapusmodel="${esc(r.model)}">Hapus</button></td></tr>`)
@@ -910,6 +1021,10 @@ function pasangKamus() {
   };
   $$("[data-idnama]").forEach((b) => perluYakin(b, hapus({ id: b.dataset.idnama })));
   $$("[data-hapusmodel]").forEach((b) => perluYakin(b, hapus({ model: b.dataset.hapusmodel })));
+  $$("[data-hapuskomp]").forEach((b) => {
+    const { model, nama } = K.tambahan[+b.dataset.hapuskomp];
+    perluYakin(b, hapus({ model, komponen: nama }));
+  });
   if ($("#carinama")) pasangCari($("#carinama"), $$("#tabelnama tbody tr"), $("#takada"));
   $("#kembali").onclick = () => {
     langkah = null;

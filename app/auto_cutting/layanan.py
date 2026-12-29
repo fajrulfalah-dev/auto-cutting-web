@@ -4,6 +4,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import zipfile
 from collections import Counter
 
 from .aturan import GEDUNG
@@ -20,15 +21,20 @@ KOLOM_FILE = ("id", "nama", "jenis", "ket", "galat", "waktu", "tgl", "luar", "as
 
 def sidik(simpanan: Penyimpanan, B: Bulan, path: str | None) -> str:
     """Tanda input, untuk tahu apakah hasil yang ada masih sesuai."""
+    # memakai id, bukan nama filenya, supaya hasil lama tidak dianggap usang hanya karena file dirapikan
+    unggahan = [x for x in B.s["file"] if x.get("jenis") == "REPORT" and B.path_asli(x) == path]
+    nama_acuan = unggahan[0]["id"] + unggahan[0]["ext"] if unggahan else os.path.basename(path or "")
     d = [
         [x["md5"] for x in B.s["file"] if x.get("jenis") not in (None, "PADANAN")],
         sorted(B.s["lewati"]),
         sorted(B.s["tunda"]),
         simpanan.kamus(),
         simpanan.pustaka(),
-        os.path.basename(path or ""),
+        nama_acuan,
         int(os.path.getmtime(path)) if path else 0,
     ]
+    if simpanan.tambahan():  # tanpa tambahan, sidik hasil yang sudah ada tidak berubah
+        d.append(simpanan.tambahan())
     return hashlib.md5(json.dumps(d, sort_keys=True).encode()).hexdigest()
 
 
@@ -41,7 +47,17 @@ def analisa(simpanan: Penyimpanan, B: Bulan, penuh: bool = False) -> dict:
     rep = None
     if path:
         rep = Report(path) if penuh else Acuan(ringkasan)
-    S = siapkan(B.b, lpd, rep, daily, simpanan.kamus(), simpanan.pustaka(), B.s["lewati"], B.s["tunda"])
+    S = siapkan(
+        B.b,
+        lpd,
+        rep,
+        daily,
+        simpanan.kamus(),
+        simpanan.pustaka(),
+        B.s["lewati"],
+        B.s["tunda"],
+        simpanan.tambahan(),
+    )
     if len(file_lpd) > 1:
         S["warn"].append(
             (
@@ -100,7 +116,13 @@ def _rincian_siap(simpanan: Penyimpanan, S: dict) -> dict:
 
 def buat_report(simpanan: Penyimpanan, B: Bulan) -> None:
     """Buat report bulanan dan file Cek Data, lalu catat hasilnya di status bulan."""
-    S = analisa(simpanan, B, penuh=True)
+    try:
+        S = analisa(simpanan, B, penuh=True)
+    except zipfile.BadZipFile as e:
+        raise Salah(
+            f"Report acuan tidak bisa dibuka di server: {simpanan.acuan(B)[2]}. Mungkin salinannya terenkripsi. "
+            "Hapus report itu di langkah File kalau ada di sana, unggah lagi, lalu langsung buat report."
+        ) from e
     if not S["lpd"] or S["rep"] is None:
         raise Salah("LPD atau report acuan belum ada.")
     if S["butuh"] or S["tanya"]:
@@ -108,8 +130,12 @@ def buat_report(simpanan: Penyimpanan, B: Bulan) -> None:
     folder = B.p("hasil")
     os.makedirs(folder, exist_ok=True)
     tanda = sidik(simpanan, B, S["acuan_path"])
-    f_report = isi_report(S, folder)
-    f_cek = tulis_cek(S, folder)
+    try:
+        f_report = isi_report(S, folder)
+        f_cek = tulis_cek(S, folder)
+    except PermissionError as e:
+        nama = os.path.basename(e.filename or "")
+        raise Salah(f"File hasil {nama} sedang dibuka di server. Tutup dulu, lalu coba lagi.") from e
     ringkasan_lama = B.p("hasil", "acuan.json")
     if os.path.exists(ringkasan_lama):
         os.remove(ringkasan_lama)

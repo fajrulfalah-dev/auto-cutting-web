@@ -139,8 +139,18 @@ def saran(nama: str, daftar: list[str], urai: Callable[[str], tuple]) -> str:
 
 
 def kunci_m(j: str, m: str) -> str:
-    """Bagian model dari kunci kamus."""
-    return "*" if m == "*" else urai_model(m)[0] if j == "KOMPONEN" else padat(m)
+    """Bagian model dari kunci kamus. Untuk komponen: NAMA/GENDER/LEBAR, karena tiap versi punya daftar sendiri."""
+    if m == "*":
+        return "*"
+    if j != "KOMPONEN":
+        return padat(m)
+    dasar, gender, lebar = urai_model(m)
+    return "/".join((dasar, "".join(sorted(gender)), "+".join(sorted(lebar))))
+
+
+def kunci_keluarga(k: tuple[str, str, str]) -> tuple[str, str, str]:
+    """Kunci komponen tanpa gender dan lebar, sama untuk semua versi satu model."""
+    return (k[0], k[1].split("/")[0], k[2])
 
 
 def kunci_n(j: str, n: str) -> str:

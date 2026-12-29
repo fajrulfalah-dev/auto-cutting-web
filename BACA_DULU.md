@@ -30,10 +30,15 @@ Task Scheduler > Create Task > Trigger "At startup" > Action jalankan `mulai-win
 2. Report acuan: bulan pertama harus diunggah. Setelah itu otomatis memakai hasil bulan sebelumnya di server. Kalau hasil itu Anda ubah lagi di Excel (misalnya mengisi IE), unggah versi yang sudah diubah.
 3. Isi model baru dan nama yang belum dikenal, lalu buat report. Komponen model baru bisa diubah, ditambah, atau dihapus sebelum disimpan maupun sesudahnya lewat tombol Ubah komponen. Setelah itu buat ulang report-nya.
 
+   Kalau daftar komponen model kurang lengkap, tekan Cek dari PFC di kartunya, lalu pilih PDF-nya. Komponen PFC yang belum ada ditampilkan beserta pcs dan Dev-nya, tinggal dicentang. Komponen yang sudah ada tidak diubah.
+
+   Kalau di langkah Nama komponennya memang belum terdaftar di model, tekan Tambah komponen baru, lalu isi nama, pcs, dan Projection (Dev). Ini berlaku juga untuk model yang sudah ada di report. IE-nya kosong. Kalau salah, hapus di Kamus nama (model yang sudah ada di report) atau lewat Ubah komponen (model baru).
+
 Kalau sudah punya `padanan_nama.xlsx` dari versi Colab, unggah sekali di langkah File. Isinya masuk ke kamus.
 
 ## Cadangan dan keamanan
 - Semua data ada di folder `data`. Cadangkan folder itu secara rutin.
+- File yang diunggah ada di `data/bulan/<tahun-bulan>/file`, dengan nama aslinya: `LPD`, `Report acuan`, `Daily/Gedung A` sampai `H`, dan `Belum terbaca`. PFC ada di folder `pfc`. Boleh dibuka atau disalin, tetapi jangan diganti nama, dipindah, atau dihapus langsung dari folder. Hapus lewat aplikasi.
 - PFC bersifat rahasia. Pakai aplikasi ini di jaringan internal saja, jangan dibuka ke internet tanpa HTTPS dan VPN.
 - Jalankan hanya satu salinan aplikasi untuk satu folder `data`.
 

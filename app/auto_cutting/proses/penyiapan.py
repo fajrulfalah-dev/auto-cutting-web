@@ -5,7 +5,7 @@ import collections
 import datetime as dt
 
 from ..aturan import GEDUNG, PADANAN_BAWAAN
-from ..nama import kunci, teks
+from ..nama import kunci, kunci_keluarga, padat, sama_model, teks
 from .pencocokan import cocokkan, petakan_lpd
 
 
@@ -18,10 +18,12 @@ def siapkan(
     pustaka: dict[str, dict],
     lewati: list[str],
     tunda: list[str],
+    tambahan: dict[str, list[list]],
 ) -> dict:
     """Siapkan semua data yang dibutuhkan tampilan dan pembuatan report.
 
     lpd: {model: qty}. rep: Acuan atau Report. daily: [(nama file, gedung, baris)].
+    tambahan: {blok: [[komponen, pcs, dev]]} untuk blok yang sudah ada di report acuan.
     Hasilnya kamus status S yang dilengkapi bertahap oleh fungsi-fungsi di bawah.
     Tanpa LPD atau report acuan, hanya bagian daily yang terisi.
     """
@@ -32,6 +34,7 @@ def siapkan(
     if not lpd or rep is None:
         return S
     _susun_kamus(S, kamus)
+    _tambah_komponen(S, tambahan)
     petakan_lpd(S)
     _pilah_model_baru(S, pustaka, lewati)
     _pilah_nama(S, tunda)
@@ -151,6 +154,24 @@ def _susun_kamus(S: dict, kamus: list[dict]) -> None:
         asli[k] = r
         padanan[k] = [teks(q) for q in r["padanan"].split(";") if teks(q)] if r["ok"] == "OK" else []
     S["P"], S["T"] = padanan, asli
+    S["keluarga"] = collections.defaultdict(list)  # jawaban komponen dari semua versi satu model
+    for k, isi in padanan.items():
+        if k[0] == "KOMPONEN" and k[1] != "*":
+            S["keluarga"][kunci_keluarga(k)].append(isi)
+
+
+def _tambah_komponen(S: dict, tambahan: dict[str, list[list]]) -> None:
+    """Tambahkan komponen dari pengguna ke blok report acuan, kecuali yang sudah tertulis di sana."""
+    rep = S["rep"]
+    for model, daftar in tambahan.items():
+        blok = sama_model(model, rep.blok)
+        if not blok:
+            continue
+        for nama, pcs, dev in daftar:
+            if padat(nama) in {padat(c["nama"]) for c in rep.blok[blok]["komp"]}:
+                continue
+            rep.tambah_komponen(blok, nama, pcs, dev)
+            _ingatkan(S, "Komponen ditambahkan", f"{nama} di {blok}: {pcs} pcs, Dev {dev}, IE kosong.")
 
 
 def _pilah_model_baru(S: dict, pustaka: dict[str, dict], lewati: list[str]) -> None:
@@ -168,6 +189,7 @@ def _pilah_model_baru(S: dict, pustaka: dict[str, dict], lewati: list[str]) -> N
             S["dilewati"].append(m)
             if rujukan:
                 S["m2blok"][m] = rujukan
+                S["sebab"][m] = f"{m} dilewati di langkah Model baru, jadi sementara memakai blok {rujukan}."
                 _ingatkan(
                     S,
                     "PFC belum ada",
@@ -188,7 +210,8 @@ def _pilah_nama(S: dict, tunda: list[str]) -> None:
     """Pilah nama yang belum dikenal: perlu ditanyakan (tanya) atau ditunda pengguna (tunda)."""
     S["tanya"], S["tunda"] = [], []
     for k, v in cocokkan(S).items():
-        if "|".join(k) in tunda:
+        # tunda dari versi aplikasi lama belum membedakan gender dan lebar
+        if "|".join(k) in tunda or "|".join(kunci_keluarga(k)) in tunda:
             S["tunda"].append(v)
             _ingatkan(
                 S,

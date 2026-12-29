@@ -3,17 +3,20 @@
 import json
 import logging
 import os
+import posixpath
 import re
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 
+from .aturan import GEDUNG
 from .galat import TidakDitemukan
-from .nama import kunci
+from .nama import kunci, kunci_keluarga
 from .report import ringkas_report
 
 log = logging.getLogger(__name__)
-BELUM, SUDAH = "belum_terbaca", "sudah_terbaca"  # folder file unggahan di file/
+FOLDER_JENIS = {"LPD": "LPD", "REPORT": "Report acuan", "PADANAN": "Padanan nama"}  # daily: per gedung
+FOLDER_LAMA = ("belum_terbaca", "sudah_terbaca")  # susunan versi lama
 KOLOM_KAMUS = ("jenis", "model", "nama", "padanan", "ok", "contoh")
 
 
@@ -35,9 +38,30 @@ def tulis_json(path: str, data) -> None:
     os.replace(sementara, path)
 
 
+def nama_bebas(folder: str, nama: str, ext: str, dipakai: Collection[str] = ()) -> str:
+    """Nama file yang aman dan belum dipakai di folder. Yang kembar diberi nomor: "LPD (2).xlsx".
+
+    dipakai: nama yang sudah tercatat (huruf kecil), walaupun filenya mungkin sudah tidak ada.
+    """
+    dasar = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", os.path.splitext(nama)[0])
+    dasar = dasar.encode()[:150].decode(errors="ignore").strip(" .") or "file"
+    if re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", dasar):  # nama terlarang di Windows
+        dasar = "_" + dasar
+    hasil, n = dasar + ext, 1
+    while hasil.lower() in dipakai or os.path.exists(os.path.join(folder, hasil)):
+        n += 1
+        hasil = f"{dasar} ({n}){ext}"
+    return hasil
+
+
 def id_nama(r: dict) -> str:
     """Tanda pengenal satu nama di kamus, dipakai di API dan daftar tunda."""
     return "|".join(kunci(r["jenis"], r["model"], r["nama"]))
+
+
+def id_tunda(r: dict) -> set[str]:
+    """Semua bentuk id satu nama di daftar tunda, termasuk dari versi aplikasi lama."""
+    return {id_nama(r), "|".join(kunci_keluarga(kunci(r["jenis"], r["model"], r["nama"])))}
 
 
 class Bulan:
@@ -67,26 +91,73 @@ class Bulan:
 
     def path_asli(self, x: dict) -> str:
         """Path file asli yang diunggah, di mana pun letaknya sekarang."""
-        nama = x["id"] + x["ext"]
-        tujuan = self._tujuan(x)
-        # file bisa belum pindah: masih di file/ (versi lama) atau sedang dipakai saat mau dipindah
-        calon = (tujuan, self.p("file", BELUM, nama), self.p("file", SUDAH, nama), self.p("file", nama))
-        return next((p for p in calon if os.path.exists(p)), tujuan)
+        lama = x["id"] + x["ext"]  # versi lama: nama acak di file/ atau di subfoldernya
+        calon = [self._path_file(x[k]) for k in ("path", "path_lama") if x.get(k)]
+        calon += [self.p("file", *d, lama) for d in ((FOLDER_LAMA[0],), (FOLDER_LAMA[1],), ())]
+        return next((p for p in calon if os.path.exists(p)), calon[0])
 
-    def _tujuan(self, x: dict) -> str:
-        """Tempat seharusnya file asli: dipisah antara yang sudah dan belum terbaca."""
-        return self.p("file", SUDAH if x.get("jenis") else BELUM, x["id"] + x["ext"])
+    def _path_file(self, relatif: str) -> str:
+        return self.p("file", *relatif.split("/"))
+
+    def siapkan_tempat(self, x: dict) -> str:
+        """Tempat file sesuai jenisnya, memakai nama aslinya. Hasil: path relatif di file/ yang belum dipakai."""
+        jenis = x.get("jenis")
+        folder = f"Daily/Gedung {jenis}" if jenis in GEDUNG else FOLDER_JENIS.get(jenis, "Belum terbaca")
+        os.makedirs(self._path_file(folder), exist_ok=True)
+        tercatat = [posixpath.split(y["path"]) for y in self.s["file"] if y is not x and y.get("path")]
+        dipakai = {nama.lower() for d, nama in tercatat if d == folder}
+        return f'{folder}/{nama_bebas(self._path_file(folder), x["nama"], x["ext"], dipakai)}'
 
     def rapikan(self, x: dict) -> None:
-        """Pindahkan file asli ke folder yang sesuai. Isinya tidak berubah."""
-        asal, tujuan = self.path_asli(x), self._tujuan(x)
-        if asal == tujuan or not os.path.exists(asal):
+        """Pindahkan file asli ke folder jenisnya dengan nama aslinya. Isinya tidak berubah."""
+        asal = self.path_asli(x)
+        if not os.path.exists(asal):
             return
+        tujuan = self.siapkan_tempat(x)
+        if x.get("path") and posixpath.dirname(x["path"]) == posixpath.dirname(tujuan):
+            if asal == self._path_file(x["path"]):
+                return
+        # dicatat dulu, baru dipindah: kalau server mati di tengah jalan, filenya tetap bisa ditemukan
+        semula = x.get("path")
+        x["path_lama"] = posixpath.relpath(asal.replace("\\", "/"), self.p("file").replace("\\", "/"))
+        x["path"] = tujuan
+        self.simpan()
         try:
-            os.makedirs(os.path.dirname(tujuan), exist_ok=True)
-            os.replace(asal, tujuan)
+            os.replace(asal, self._path_file(tujuan))
         except OSError as e:  # sedang dipakai program lain; tetap terbaca dari tempat lama
             log.warning("File %s belum bisa dipindah: %s", x["id"], e)
+            x["path"] = semula or x["path_lama"]
+        x.pop("path_lama")
+        self.simpan()
+
+    def path_pfc(self, token: str, nama: str) -> str:
+        """Path PDF PFC, memakai nama aslinya. PDF yang sama (token = md5) selalu memakai file yang sama."""
+        os.makedirs(self.p("pfc"), exist_ok=True)
+        pdf = baca_json(self.p("pfc", token + ".json"), {}).get("pdf")
+        return self.p("pfc", pdf or nama_bebas(self.p("pfc"), nama, ".pdf"))
+
+    def rapikan_semua(self) -> None:
+        """Rapikan semua file bulan ini, termasuk yang disimpan versi lama dengan nama acak."""
+        for x in self.s["file"]:
+            self.rapikan(x)
+        for d in FOLDER_LAMA:
+            try:
+                os.rmdir(self.p("file", d))  # hanya berhasil kalau sudah kosong
+            except OSError:
+                pass
+        if not os.path.isdir(self.p("pfc")):
+            return
+        for f in os.listdir(self.p("pfc")):
+            token, ext = os.path.splitext(f)
+            lama = self.p("pfc", token + ".pdf")
+            if ext != ".json" or not re.fullmatch("[0-9a-f]{32}", token) or not os.path.exists(lama):
+                continue
+            d = baca_json(self.p("pfc", f), {})
+            if d.get("pdf") or not d.get("nama"):
+                continue
+            pdf = nama_bebas(self.p("pfc"), d["nama"], ".pdf")
+            os.replace(lama, self.p("pfc", pdf))
+            tulis_json(self.p("pfc", f), dict(d, pdf=pdf))
 
     def path_baca(self, x: dict) -> str:
         """Path hasil baca file."""
@@ -108,6 +179,7 @@ class Penyimpanan:
         self.kunci = threading.RLock()
         self._f_kamus = os.path.join(data_dir, "kamus.json")
         self._f_pustaka = os.path.join(data_dir, "model_baru.json")
+        self._f_tambahan = os.path.join(data_dir, "komponen_tambahan.json")
         os.makedirs(os.path.join(data_dir, "bulan"), exist_ok=True)
 
     def rahasia(self, nama: str, buat: Callable[[], str]) -> str:
@@ -138,13 +210,11 @@ class Penyimpanan:
         return sorted((d for d in isi if re.fullmatch(r"20\d{2}-\d{2}", d)), reverse=True)
 
     def rapikan_file(self) -> None:
-        """Pisahkan file unggahan semua bulan ke folder sudah dan belum terbaca."""
+        """Pisahkan file unggahan semua bulan ke folder per jenis, dengan nama aslinya."""
         for b in self.semua_bulan():
             try:
                 with self.kunci:
-                    B = self.bulan(b)
-                    for x in B.s["file"]:
-                        B.rapikan(x)
+                    self.bulan(b).rapikan_semua()
             except (OSError, ValueError, LookupError):
                 log.exception("File bulan %s gagal dirapikan.", b)
 
@@ -196,3 +266,10 @@ class Penyimpanan:
 
     def simpan_pustaka(self, isi: dict[str, dict]) -> None:
         tulis_json(self._f_pustaka, isi)
+
+    def tambahan(self) -> dict[str, list[list]]:
+        """Komponen yang ditambahkan pengguna ke model yang sudah ada di report: {blok: [[nama, pcs, dev]]}."""
+        return baca_json(self._f_tambahan, {})
+
+    def simpan_tambahan(self, isi: dict[str, list[list]]) -> None:
+        tulis_json(self._f_tambahan, isi)

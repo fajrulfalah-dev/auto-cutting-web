@@ -322,6 +322,53 @@ def pfc_gabung(
     return str(path)
 
 
+TABEL = [  # (nama, pcs, mesin ketiga di kotaknya)
+    ("Toe Box", 2, "Comelz"),
+    ("Toe Box 2", 2, "Swing Arm"),
+    ("Vamp", 2, "Comelz"),
+    ("Vamp Overlay (First C/D)", 2, "Laser"),
+    ("Vamp Overlay (Second C/D)", 2, "Swing Arm"),
+    ("3 Stripes Lateral/ Medial", 4, "Comelz"),
+]
+
+
+def pfc_nomor_kacau(path, nomor, geser=0):
+    """PFC dua halaman; kolom nomor tabel di halaman pertama diganti `nomor` (None = tidak ada).
+
+    Teks "3 Vamp" berarti nomornya menempel ke nama. geser = nama tidak sejajar dengan nomornya.
+    """
+    pdf = pymupdf.open()
+    for awal, komp in ((1, TABEL), (7, [("Eyestay", 2, "Comelz")])):
+        hal = pdf.new_page(width=840, height=600)
+        tulis = lambda x, y, t: hal.insert_text((x, y), t, fontsize=8)
+        tulis(50, 30, "CUTTING DIE SPECIFICATION")
+        tulis(40, 50, "No.")
+        tulis(90, 50, "COMPONENT NAME")
+        tulis(230, 50, "PIECE/PRS")
+        for i, (nama, pcs, mesin) in enumerate(komp):
+            no, y = awal + i, 70 + 16 * i
+            tertulis = nomor[i] if awal == 1 else str(no)
+            menempel = tertulis and " " in tertulis
+            if tertulis:
+                tulis(44, y, tertulis)
+            if not menempel:
+                tulis(80, y + (geser if i > 1 else 0), nama)
+            for n in range(15):
+                tulis(300 + 25 * n, y, "*")
+            tulis(245, y + (geser if i > 1 else 0), str(pcs))
+            x, atas = 40 + 260 * (i % 3), 200 + 190 * (i // 3)
+            tulis(x, atas, str(no))
+            tulis(x + 40, atas, nama)
+            tulis(x + 10, atas + 60, "Cutt. Machine")
+            tulis(x + 110, atas + 60, "Max. Layer")
+            for n, m in enumerate(["SideArm (Beam)", "Travelling (Atom)", mesin], 1):
+                tulis(x + 5, atas + 60 + 12 * n, m)
+                tulis(x + 125, atas + 60 + 12 * n, "4")
+            tulis(x + 5, atas + 130, "MATERIAL PER LAYER 5 METER")
+    pdf.save(str(path))
+    return str(path)
+
+
 KOTAK = [  # (nomor, nama per baris, pcs, mesin, cutting dies)
     (19, ["TONGUE PADDING"], 2, ["TRAVELLING (ATOM)", "SIDEARM (BEAM)", "COMELZ"], "OSC COMELZ"),
     (20, ["TONGUE OVERLAY", "(FIRST C/D)"], 2, ["THOMPSON", "SWING ARM"], "OSC COMELZ"),

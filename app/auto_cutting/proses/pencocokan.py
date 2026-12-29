@@ -2,13 +2,24 @@
 
 import collections
 
-from ..nama import cocok_komp, cocok_model, kunci, kunci_m, kunci_n, sama_model, saran, urai_komp, urai_model
+from ..nama import (
+    cocok_komp,
+    cocok_model,
+    kunci,
+    kunci_keluarga,
+    sama_model,
+    saran,
+    teks,
+    urai_komp,
+    urai_model,
+)
 
 
 def petakan_lpd(S: dict) -> None:
     """Tiap model LPD -> baris di Data Cutting dan blok komponen di sheet bulan."""
     R, P = S["rep"], S["P"]
     S["m2dc"], S["m2blok"], S["perlu"] = {}, {}, []
+    S["sebab"] = {}  # model yang memakai blok model lain -> penjelasannya
     pakai = set()
     for m in S["lpd"]:
         al = P.get(kunci("MODEL LPD", "", m)) or [m]
@@ -16,13 +27,46 @@ def petakan_lpd(S: dict) -> None:
         if dc:
             S["m2dc"][m] = dc
             pakai.add(dc)
-        b = sama_model(m, R.blok) or sama_model(al[0], R.blok)
+        b = sama_model(m, R.blok)
+        if not b:
+            b = sama_model(al[0], R.blok)
+            if b:
+                S["sebab"][m] = f"Di Kamus nama, model LPD {m} diartikan sebagai {al[0]}."
         if not b and dc in R.ref and urai_model(m)[2] == {"REG"}:
             b = R.ref[dc]  # nama beda, blok sudah dirujuk report
+            S["sebab"][m] = f"Di report acuan, baris {dc} di sheet Data Cutting merujuk ke blok {b}."
         if b:
             S["m2blok"][m] = b
         else:
             S["perlu"].append(m)
+
+
+def cari_komponen(S: dict, blok: str, nama: str, daftar: list[str]) -> list[int] | None:
+    """Indeks komponen blok yang dimaksud nama di daily. None = diabaikan pengguna, [] = belum dikenal.
+
+    Urutannya: jawaban untuk model ini, jawaban versi lain (M, W, WIDE) kalau komponennya ada di sini,
+    jawaban untuk semua model, lalu kemiripan nama.
+    """
+
+    def cocok(p: list[str]) -> list[int]:
+        # nama komponen yang memuat titik koma ikut terpotong di kamus
+        return [
+            i for i, c in enumerate(daftar) if c in p or {teks(q) for q in c.split(";") if teks(q)} <= set(p)
+        ]
+
+    k = kunci("KOMPONEN", blok, nama)
+    if k in S["P"]:
+        return cocok(S["P"][k]) if S["P"][k] else None
+    versi_lain = S["keluarga"].get(kunci_keluarga(k), [])
+    for p in versi_lain:
+        if i := cocok(p):
+            return i
+    if versi_lain and not any(versi_lain):
+        return None
+    umum = S["P"].get(kunci("KOMPONEN", "*", nama))
+    if umum is not None:
+        return cocok(umum) if umum else None
+    return cocok_komp(nama, daftar)
 
 
 def cocokkan(S: dict) -> dict[tuple, dict]:
@@ -64,20 +108,16 @@ def cocokkan(S: dict) -> dict[tuple, dict]:
                 S["tak_cocok"][m].add(x["komp"])
                 continue
             daftar = [c["nama"] for c in R.blok[b]["komp"]]
-            kn = kunci_n("KOMPONEN", x["komp"])
-            p = next(
-                (P[k] for k in (("KOMPONEN", kunci_m("KOMPONEN", b), kn), ("KOMPONEN", "*", kn)) if k in P),
-                None,
-            )
-            i = (
-                [q for q, c in enumerate(daftar) if c in p]
-                if p
-                else [] if p == [] else cocok_komp(x["komp"], daftar)
-            )
-            if p == []:
+            i = cari_komponen(S, b, x["komp"], daftar)
+            if i is None:
                 continue
             if not i:
                 t("KOMPONEN", b, x["komp"], daftar, saran(x["komp"], daftar, urai_komp), src)
+                v = tanya[kunci("KOMPONEN", b, x["komp"])]
+                if "sebab" not in v:  # baris pertama saja, sama dengan contoh
+                    k = kunci("MODEL DAILY", "", nm)
+                    kamus = f"Di Kamus nama, {nm} diartikan sebagai {'; '.join(P[k])}." if k in P else ""
+                    v.update(model_daily=nm, sebab=" ".join(filter(None, (kamus, S["sebab"].get(m)))))
                 S["tak_cocok"][m].add(x["komp"])
                 continue
             for q in i:

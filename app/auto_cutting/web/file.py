@@ -93,9 +93,8 @@ def _terima(b: str, nama: str, isi: bytes, baru: list, tolak: list) -> None:
         i = uuid.uuid4().hex
         waktu = dt.datetime.now().isoformat(timespec="seconds")
         x = dict(id=i, nama=nama, ext=ext, md5=md5, jenis=None, waktu=waktu)
-        path = B.path_asli(x)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as f:
+        x["path"] = B.siapkan_tempat(x)
+        with open(B.path_asli(x), "wb") as f:
             f.write(isi)
         B.s["file"].append(x)
         B.simpan()
@@ -129,7 +128,7 @@ def baca(b, i):
             x.pop(k, None)
         x.update(catatan)
         B.simpan()
-        B.rapikan(x)
+        B.rapikan(x)  # pindah dari Belum terbaca ke folder jenisnya
         return jsonify(**catatan, **_buang_duplikat(B, x))
 
 
