@@ -17,7 +17,7 @@ from auto_cutting.nama import kunci_abjad, posisi_abjad
 from auto_cutting.pembaca import baca_file, baca_ie, baca_pfc
 from auto_cutting.pembaca.pfc import _singkatan
 from auto_cutting.pembersihan import bersihkan_daily
-from auto_cutting.penyimpanan import baca_json, nama_bebas, tulis_json
+from auto_cutting.penyimpanan import Penyimpanan, baca_json, nama_bebas, tulis_json
 from auto_cutting.proses import bandingkan_ie
 from auto_cutting.report import Report
 from auto_cutting.report.lembar_xml import geser_rumus
@@ -1261,6 +1261,16 @@ def test_ie_ditolak(selesai, tmp_path):
     assert "halaman Projection" in k.unggah(tmp_path / "ie.xlsx")["galat"]
     r = k.c.post(f"{API}/ie/baca", headers=HEADER, data={"file": (io.BytesIO(_xlsx_kosong()), "x.xlsx")})
     assert r.status_code == 400 and "MACHINE" in r.get_json()["pesan"]
+
+
+def test_kamus_awal_hanya_untuk_server_baru(tmp_path):
+    bawaan = pathlib.Path(contoh.__file__).parent.parent / "app" / "kamus_awal.json"
+    s = Penyimpanan(str(tmp_path / "data"))
+    assert s.isi_kamus_awal(str(tmp_path / "tidak ada.json")) == 0
+    n = s.isi_kamus_awal(str(bawaan))
+    assert n and len(s.kamus()) == n
+    s.simpan_kamus([])  # sudah dihapus pengguna: jangan diisi lagi
+    assert s.isi_kamus_awal(str(bawaan)) == 0 and s.kamus() == []
 
 
 def test_json_terkunci_sebentar(tmp_path, monkeypatch):

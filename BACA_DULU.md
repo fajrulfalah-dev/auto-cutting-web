@@ -47,6 +47,8 @@ Kalau ada model yang Dev-nya kosong di report acuan, buka Projection, pilih mode
 
 Kalau sudah punya `padanan_nama.xlsx` dari versi Colab, unggah sekali di langkah File. Isinya masuk ke kamus.
 
+Server baru otomatis memakai kamus nama bawaan dari `app/kamus_awal.json`. Kamus yang sudah ada di server tidak pernah ditimpa.
+
 ## Cadangan dan keamanan
 - Semua data ada di folder `data`. Cadangkan folder itu secara rutin.
 - File yang diunggah ada di `data/bulan/<tahun-bulan>/file`, dengan nama aslinya: `LPD`, `Report acuan`, `Daily/Gedung A` sampai `H`, dan `Belum terbaca`. PFC ada di folder `pfc`. Boleh dibuka atau disalin, tetapi jangan diganti nama, dipindah, atau dihapus langsung dari folder. Hapus lewat aplikasi.

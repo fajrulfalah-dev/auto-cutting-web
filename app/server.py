@@ -20,6 +20,10 @@ def main() -> None:
     app = buat_aplikasi(konfig)
     konteks = app.extensions["auto_cutting"]
 
+    terisi = konteks.simpanan.isi_kamus_awal(os.path.join(AKAR, "app", "kamus_awal.json"))
+    if terisi:
+        print(f"Kamus nama diisi dengan {terisi} nama bawaan.", flush=True)
+
     alamat = "localhost" if konfig.host == "0.0.0.0" else konfig.host
     print(
         f"Auto Cutting berjalan di http://{alamat}:{konfig.port}\nData disimpan di {konfig.data_dir}",

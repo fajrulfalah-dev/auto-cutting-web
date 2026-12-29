@@ -265,6 +265,13 @@ class Penyimpanan:
     def kamus(self) -> list[dict]:
         return baca_json(self._f_kamus, [])
 
+    def isi_kamus_awal(self, path: str) -> int:
+        """Isi kamus dari file bawaan kalau server ini belum punya kamus. Hasil: jumlah nama yang diisi."""
+        with self.kunci:
+            if os.path.exists(self._f_kamus) or not (isi := baca_json(path, [])):
+                return 0
+            return self.tambah_kamus(isi)
+
     def simpan_kamus(self, isi: list[dict]) -> None:
         tulis_json(self._f_kamus, isi)
 

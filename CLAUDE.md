@@ -79,6 +79,7 @@ Yang juga tidak dihitung: baris tersembunyi, hasil kosong atau 0, dan tanggal di
 ## Penyimpanan (folder data)
 
 - `kamus.json` (padanan nama), `model_baru.json` (komponen model baru), dan `komponen_tambahan.json` (komponen yang ditambahkan ke model yang sudah ada di report) berlaku untuk semua bulan. Begitu juga `ie.json` (IE per blok, sekaligus ingatan padanan nama IE) dan `dev.json` (Dev dari PFC untuk yang kosong, bentuknya sama).
+- `app/kamus_awal.json`: salinan kamus yang ikut di repo. `server.py` memakainya hanya kalau folder data belum punya `kamus.json` (`isi_kamus_awal`).
 - `bulan/YYYY-MM/`: `status.json`, `file/` (unggahan asli dengan nama aslinya: `LPD/`, `Report acuan/`, `Daily/Gedung A/` dan seterusnya, `Belum terbaca/`; lokasinya lewat `path_asli`), `baca/` (hasil baca), `pfc/`, `ie/`, `hasil/`.
 - Perubahan data dilakukan di dalam `Penyimpanan.kunci`, dan JSON ditulis lewat `tulis_json` (atomik). Hanya boleh satu proses server per folder data.
 - Duplikat tidak disimpan (`_buang_duplikat` di `web/file.py`): isi file sama, atau data LPD/daily hasil bacanya sama. File bernama sama dengan data berbeda tetap disimpan. PFC disimpan dengan nama aslinya; hasil bacanya bernama md5 isinya.
