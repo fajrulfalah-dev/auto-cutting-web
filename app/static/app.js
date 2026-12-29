@@ -27,6 +27,8 @@ const GAMBAR = {
   mesin: '<path d="M4 20h16M6 20V9l5 3V9l5 3V5h2v15"/>',
   buku: '<path d="M5 4.5h11a3 3 0 013 3v12H8a3 3 0 01-3-3zM5 16.5a3 3 0 013-3h11"/>',
   keluar: '<path d="M10 4H5.5A1.5 1.5 0 004 5.5v13A1.5 1.5 0 005.5 20H10M15 8l4 4-4 4M19 12H9"/>',
+  mata: '<path d="M2.5 12C5 7.5 8.3 5.5 12 5.5s7 2 9.5 6.5c-2.5 4.5-5.8 6.5-9.5 6.5S5 16.5 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+  menu: '<path d="M4 6.5h16M4 12h16M4 17.5h16"/>',
   kiri: '<path d="M15 5l-7 7 7 7"/>',
   tanggal: '<path d="M5 6.5h14V20H5zM5 11h14M9 4v4M15 4v4"/>',
   kanan: '<path d="M9 5l7 7-7 7"/>',
@@ -34,7 +36,7 @@ const GAMBAR = {
 const ikon = (n, u = 20) =>
   `<svg width="${u}" height="${u}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${GAMBAR[n]}</svg>`;
 
-/** Pola sepatu dengan garis potong: logo, kotak unggah, dan latar halaman masuk (lihat .pola di gaya.css). */
+/** Pola sepatu dengan garis potong: logo, dan kotak unggah (lihat .pola di gaya.css). */
 const POLA = "M14 56C9 41 11 24 22 13c9 6 19 5 27-2 7 15 21 24 40 28 14 3 21 10 19 19-31 5-65 4-94-2z";
 const pola = (kelas = "") =>
   `<svg class="pola ${kelas}" viewBox="0 0 120 72" fill="none" aria-hidden="true"><path class="garis" d="${POLA}"/><path class="potong" pathLength="100" d="${POLA}"/><circle class="pisau" r="3.4"/></svg>`;
@@ -82,6 +84,35 @@ function gerakkan(lama, pindah) {
     Object.assign(e.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
     document.body.append(e);
     e.animate([{ opacity: 1 }, { opacity: 0, transform: "translateX(56px)" }], { duration: 260, easing: "ease-in", fill: "forwards" }).onfinish = () => e.remove();
+  }
+}
+
+/* Menu samping bisa disembunyikan supaya isi memenuhi layar. Pilihannya diingat di browser ini. */
+const KUNCI_PENUH = "menu-lepas";
+const layarLebar = matchMedia("(min-width: 961px)");
+const penuh = () => document.documentElement.classList.contains("penuh");
+const teksLipat = () => (penuh() ? "Tampilkan menu" : "Sembunyikan menu");
+try {
+  document.documentElement.classList.toggle("penuh", localStorage.getItem(KUNCI_PENUH) == "1");
+} catch {
+  // penyimpanan browser dimatikan: menu selalu mulai dalam keadaan tampil
+}
+
+/** Sembunyikan atau tampilkan menu samping. Geserannya diatur di gaya.css (.penuh). */
+function lipatMenu() {
+  const tombol = $("#lipat");
+  const sisi = $(".sisi");
+  if (!tombol || !layarLebar.matches) return;
+  if ($("#kalenderbulan").matches(":popover-open")) $("#kalenderbulan").hidePopover();
+  const lepas = document.documentElement.classList.toggle("penuh");
+  if (lepas && sisi.contains(document.activeElement)) tombol.focus();
+  tombol.setAttribute("aria-expanded", !lepas);
+  tombol.ariaLabel = teksLipat();
+  tombol.title = `${teksLipat()} (Ctrl+B)`;
+  try {
+    localStorage.setItem(KUNCI_PENUH, lepas ? "1" : "0");
+  } catch {
+    // tidak tersimpan, tetapi tetap berlaku sampai halaman ditutup
   }
 }
 
@@ -295,30 +326,44 @@ function perluYakin(tombol, kerja) {
 }
 
 /* ===================== masuk dan buka bulan ===================== */
-const merek = `<div class="merek">${pola()}Auto Cutting</div>`;
+const merek = `<div class="merek">${pola()}Auto Cutting Ratio Recap</div>`;
 
 function layarMasuk() {
   D = null;
   tergambar = null;
   membuat = false;
-  app.innerHTML = `<div class="gerbang">${pola("besar jalan")}<form class="panel masuk">${merek}
-    <p class="redup">Report bulanan rasio auto cutting</p>
-    <label>Password<input type="password" id="sandi" autocomplete="current-password" required></label>
-    <div class="pesan salah" id="galat" role="alert" hidden></div>
-    <button class="u">Masuk</button></form></div>`;
-  $("#sandi").focus();
+  app.innerHTML = `<main class="gerbang"><form class="masuk"><header>${merek}<p>Report bulanan rasio auto cutting</p></header>
+    <div class="isian"><label for="sandi">Password</label>
+      <div class="sandi"><input type="password" id="sandi" autocomplete="current-password" aria-describedby="galat" required>
+        <button type="button" id="lihatsandi" aria-label="Lihat password" title="Lihat password" aria-pressed="false">${ikon("mata")}</button></div>
+      <div class="pesan salah" id="galat" role="alert" hidden></div>
+      <button class="u">Masuk</button></div></form></main>`;
+  const sandi = $("#sandi");
+  sandi.focus();
+  sandi.oninput = () => {
+    $("#galat").hidden = true;
+    sandi.removeAttribute("aria-invalid");
+  };
+  $("#lihatsandi").onclick = (e) => {
+    const lihat = sandi.type == "password";
+    sandi.type = lihat ? "text" : "password";
+    e.currentTarget.setAttribute("aria-pressed", lihat);
+    sandi.focus();
+  };
   $("form").onsubmit = async (e) => {
     e.preventDefault();
     const tombol = $("button.u");
     tombol.classList.add("memuat");
     try {
-      await api("masuk", { data: { password: $("#sandi").value } });
+      await api("masuk", { data: { password: sandi.value } });
       await mulai();
     } catch (x) {
       const g = $("#galat");
       if (g) {
         g.textContent = x.message;
         g.hidden = false;
+        sandi.setAttribute("aria-invalid", "true");
+        sandi.select();
       }
     } finally {
       tombol.classList.remove("memuat");
@@ -382,9 +427,10 @@ function gambar() {
   const tanda = '<i class="tanda" data-letak="tanda"></i>';
 
   app.innerHTML = `<div class="rangka">
-    <aside class="sisi">${merek}
+    <aside class="sisi" id="sisi"><div class="kepalasisi">${merek}
       <div class="pilihbulan"><span>Bulan report</span>
-        <button id="bulan" popovertarget="kalenderbulan" aria-label="Bulan report: ${namaBulan(D.bulan)}. Ganti bulan">${ikon("tanggal", 18)}<b>${namaBulan(D.bulan)}</b>${ikon("kanan", 15)}</button></div>
+        <button id="bulan" popovertarget="kalenderbulan" aria-label="Bulan report: ${namaBulan(D.bulan)}. Ganti bulan">${ikon("tanggal", 18)}<b>${namaBulan(D.bulan)}</b>${ikon("kanan", 15)}</button></div></div>
+      <p class="hitunglangkah"><b>Langkah</b>${status.filter((x) => x.c == "ok").length} dari ${status.length} selesai</p>
       <nav class="langkah" aria-label="Langkah">
         ${status.map((x, i) => `<button data-l="${i}" class="${x.c}" ${i === langkah ? 'aria-current="step"' : ""}>${i === langkah ? tanda : ""}
           <span class="no ${statusLama && x.c == "ok" && statusLama[i] != "ok" ? "jadi" : ""}">${x.c == "ok" ? ikon("cek", 17) : i + 1}</span><span class="nm">${x.n}</span><small>${x.k}</small></button>`).join("")}
@@ -395,6 +441,7 @@ function gambar() {
         <button id="keluar" title="Keluar" aria-label="Keluar">${ikon("keluar")}<span>Keluar</span></button>
       </div>
     </aside>
+    <button id="lipat" aria-controls="sisi" aria-expanded="${!penuh()}" aria-label="${teksLipat()}" title="${teksLipat()} (Ctrl+B)">${ikon("menu", 22)}</button>
     <main><div class="isi ${pindah ? "baru-buka" : ""} ${mundur ? "mundur" : ""}">${html()}</div></main></div>
     <div id="kalenderbulan" popover role="dialog" aria-label="Pilih bulan report"></div>`;
 
@@ -416,6 +463,7 @@ function gambar() {
 
 function pasangKerangka() {
   pasangKalenderBulan();
+  $("#lipat").onclick = lipatMenu;
   $("#kamus").onclick = () =>
     jalan(async () => {
       K = await api("kamus");
@@ -1503,11 +1551,17 @@ function pasangKamus() {
 }
 
 /* ===================== mulai ===================== */
+addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() != "b") return;
+  if (!$("#lipat") || !layarLebar.matches) return;
+  e.preventDefault();
+  if (!e.repeat) lipatMenu();
+});
 addEventListener("hashchange", () => {
   const b = location.hash.slice(1);
   if (D && b != D.bulan) jalan(() => buka(b), null, "Membuka bulan lain");
 });
-app.innerHTML = `<div class="memuatawal" role="status">${meja()}<h2>Membuka Auto Cutting</h2></div>`;
+app.innerHTML = `<div class="memuatawal" role="status">${meja()}<h2>Membuka Auto Cutting Ratio Recap</h2></div>`;
 hidupkan(app);
 mulai().catch((e) => {
   if (!$(".masuk")) app.innerHTML = `<main><div class="isi">${pesan(esc(e.message), "salah")}</div></main>`;

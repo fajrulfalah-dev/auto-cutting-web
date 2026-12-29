@@ -1,4 +1,4 @@
-# Auto Cutting versi web
+# Auto Cutting Ratio Recap
 
 Aplikasi untuk mengisi report bulanan auto cutting dari LPD, PFC, dan daily Gedung A, C, D, E, H.
 Berjalan di server sendiri. Setelah terpasang, tidak perlu internet dan tidak mengirim data ke luar.

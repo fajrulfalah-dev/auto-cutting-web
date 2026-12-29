@@ -26,7 +26,8 @@ def main() -> None:
 
     alamat = "localhost" if konfig.host == "0.0.0.0" else konfig.host
     print(
-        f"Auto Cutting berjalan di http://{alamat}:{konfig.port}\nData disimpan di {konfig.data_dir}",
+        f"Auto Cutting Ratio Recap berjalan di http://{alamat}:{konfig.port}\n"
+        f"Data disimpan di {konfig.data_dir}",
         flush=True,
     )
     if konteks.password_acak:

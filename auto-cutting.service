@@ -1,6 +1,6 @@
 # Linux: jalan otomatis saat server menyala. Sesuaikan User dan folder /opt/auto-cutting-web
 [Unit]
-Description=Auto Cutting
+Description=Auto Cutting Ratio Recap
 After=network.target
 
 [Service]
